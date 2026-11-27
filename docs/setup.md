@@ -161,7 +161,7 @@ npm run seed
 npm run dev
 ```
 
-Each output line starts with `[api]`, `[worker]` or `[web]`. Press **Ctrl+C** once to stop all three.
+Each output line starts with `[api]`, `[worker]` or `[web]`. Press **Ctrl+C** once to stop all three. If one app stops (for example, because its port is taken), the other two stop too.
 
 To run one app on its own instead (for example, to restart only the API), use its own command in its own terminal:
 
