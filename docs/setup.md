@@ -155,7 +155,15 @@ npm run db:deploy
 npm run seed
 ```
 
-**Step 5. Start the three apps**, each in **its own terminal window**, all inside the `bai-tanaw` folder:
+**Step 5. Start the three apps** in one terminal, inside the `bai-tanaw` folder:
+
+```bash
+npm run dev
+```
+
+Each output line starts with `[api]`, `[worker]` or `[web]`. Press **Ctrl+C** once to stop all three.
+
+To run one app on its own instead (for example, to restart only the API), use its own command in its own terminal:
 
 ```bash
 npm run dev:api
@@ -207,7 +215,7 @@ To scan Bayaw Jobs running on your own computer, see [demo.md](demo.md) (it expl
 | Stop everything (Path A), keeping all data | `npm run demo:down` |
 | Start it again | `npm run demo:up` |
 | See what the API and worker are doing | `npm run demo:logs` (press `Ctrl+C` to stop watching) |
-| Stop the Path B apps | Press `Ctrl+C` in each of the three terminals |
+| Stop the Path B apps | Press `Ctrl+C` in the `npm run dev` terminal |
 | Stop the Path B database and scanners | `docker compose down` |
 | Get the latest code | `git pull`, then `npm install`, then `npm run demo:up` (Path A) or `npm run db:deploy` (Path B) |
 | **Delete all data** and start fresh | `docker compose --profile app down -v` (**this erases every target, finding and account**), then `npm run demo:up` and `npm run demo:seed` |
@@ -225,11 +233,11 @@ To scan Bayaw Jobs running on your own computer, see [demo.md](demo.md) (it expl
 | `Too many failed logins` | Wait 15 minutes; 5 wrong passwords lock the account for safety. |
 | `This host is not on the assessment allowlist` | The target's host isn't in `ASSESSMENT_ALLOWED_HOSTS`. Add it **only if** it's approved, then restart (`npm run demo:up`). |
 | `Request is outside the authorized scope` | A scope rule on the target blocks it; the message says which. Check the target's scope rules and test window. |
-| Scans stay **Queued** | The worker isn't running. Path A: `npm run demo:up`. Path B: start `npm run dev:worker`. |
+| Scans stay **Queued** | The worker isn't running. Path A: `npm run demo:up`. Path B: check the `[worker]` lines in `npm run dev`, or start `npm run dev:worker`. |
 | AI buttons say the AI isn't set up (`503`) | Add the key in **Settings**. If it was there before, the encryption key in `.env` changed; paste the AI key again. |
 | AI says daily limit reached (`429`) | Each user has `AI_DAILY_LIMIT` AI calls per day; it resets at midnight Philippine time. |
 | Tests fail with `Can't reach database server` | Start the database (`docker compose up -d postgres`). If it is running, restart it: `docker compose restart postgres`. |
-| Anything else | Run `npm run demo:logs` (Path A) or look at the three terminals (Path B): the error is usually spelled out there. |
+| Anything else | Run `npm run demo:logs` (Path A) or look at the `npm run dev` output (Path B): the error is usually spelled out there. |
 
 ## 8. Reference: every setting in `.env`
 
