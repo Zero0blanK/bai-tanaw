@@ -3,6 +3,7 @@
 | Doc | What's in it |
 |---|---|
 | [demo.md](demo.md) | **The demo**: start the Docker stack, start Bayaw Jobs, the step-by-step assessment flow, backups, troubleshooting |
+| [whats-new.md](whats-new.md) | Everything added in the latest update: features, settings, API endpoints, `.env` values |
 | [setup.md](setup.md) | Run Bai-Tanaw locally or in Docker, every environment variable, checks, troubleshooting |
 | [architecture.md](architecture.md) | Components, request chain, assessment workflow, job flow, tools, AI pipeline (with the OWASP LLM Top 10 table), security controls |
 | [schema.md](schema.md) | Every table, column, index and enum. **Generated** from `apps/api/prisma/schema.prisma` |

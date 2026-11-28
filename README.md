@@ -84,6 +84,7 @@ signing in, and fixes for common problems.
 | Read this | To |
 |---|---|
 | [docs/setup.md](docs/setup.md) | Install and run Bai-Tanaw, step by step |
+| [docs/whats-new.md](docs/whats-new.md) | See everything added in the latest update |
 | [docs/demo.md](docs/demo.md) | Run the live demo against a local copy of Bayaw Jobs |
 | [docs/architecture.md](docs/architecture.md) | Understand how the parts fit together, including the AI safeguards |
 | [docs/schema.md](docs/schema.md) | See every database table (generated from the Prisma schema) |
