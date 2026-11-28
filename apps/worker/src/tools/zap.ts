@@ -6,12 +6,15 @@
 
 import type { ScanResultInput } from '@tanaw/shared';
 import { parseZapJson, redact } from '@tanaw/shared/node';
+import { ZAP_MAX_DEPTH } from '@tanaw/shared';
 import type { ToolOutput } from './http.js';
 
 export interface ZapOptions {
   apiUrl: string;
   apiKey?: string | undefined;
   spiderMaxMinutes: number;
+  /** How many links deep the spider follows (1-10). */
+  maxDepth?: number | undefined;
   activeScan: boolean;
   timeoutMs: number;
   /** Scope guard for every URL ZAP reports back. */
@@ -90,7 +93,7 @@ export function runZap(url: string, contextName: string, options: ZapOptions): P
     const { contextId } = await zap.json<{ contextId: string }>('context', 'action', 'newContext', { contextName });
     await zap.json('context', 'action', 'includeInContext', { contextName, regex: `^${escapeRegex(url)}.*` });
     await zap.json('spider', 'action', 'setOptionMaxDuration', { Integer: options.spiderMaxMinutes });
-    await zap.json('spider', 'action', 'setOptionMaxDepth', { Integer: 5 });
+    await zap.json('spider', 'action', 'setOptionMaxDepth', { Integer: Math.min(Math.max(options.maxDepth ?? 5, 1), ZAP_MAX_DEPTH) });
 
     await zap.json('core', 'action', 'accessUrl', { url, followRedirects: false });
     const { scan: spiderId } = await zap.json<{ scan: string }>('spider', 'action', 'scan', {

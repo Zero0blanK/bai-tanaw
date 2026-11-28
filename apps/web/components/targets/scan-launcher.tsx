@@ -10,13 +10,14 @@ import { Alert } from '@/components/ui/feedback';
 import { Field, Input, Select } from '@/components/ui/form';
 import { api, errorMessage } from '@/lib/api';
 import type { Job, Scan } from '@/types/api';
+import { readToolOptions, ToolOptionFields } from './tool-options';
 
 const TOOL_INFO: Record<RunnableTool, { label: string; help: string; fields: Array<'url' | 'host' | 'ports'> }> = {
   HTTP_CHECK: { label: 'HTTP check', help: 'Security headers, cookie flags, CORS and HTTPS redirect for one URL.', fields: ['url'] },
   DNS: { label: 'DNS lookup', help: 'A, AAAA, CNAME, MX, TXT, NS and CAA records.', fields: ['host'] },
   OPENAPI: { label: 'OpenAPI endpoints', help: "Lists the API's endpoints from its OpenAPI spec (default: <origin>/api/docs/openapi.json).", fields: ['url'] },
-  NMAP: { label: 'Nmap', help: 'Service detection (-sV -T3) on the given ports. No scripts, no attacks.', fields: ['host', 'ports'] },
-  ZAP: { label: 'OWASP ZAP', help: 'Spider + passive scan, limited to the URL. Active scanning stays off.', fields: ['url'] },
+  NMAP: { label: 'Nmap', help: 'Service detection on the given ports, with the timing you pick. No scripts, no attacks.', fields: ['host', 'ports'] },
+  ZAP: { label: 'OWASP ZAP', help: 'Spider + passive scan, limited to the URL. Active scanning only when the server allows it.', fields: ['url'] },
 };
 
 export function ScanLauncher({ targetId, baseUrl, onFinished }: { targetId: string; baseUrl: string; onFinished: () => void }) {
@@ -36,10 +37,16 @@ export function ScanLauncher({ targetId, baseUrl, onFinished }: { targetId: stri
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const f = new FormData(event.currentTarget);
-    const body: Record<string, string> = { tool };
+    const body: Record<string, unknown> = { tool };
     for (const field of info.fields) {
       const v = String(f.get(field) ?? '').trim();
       if (v) body[field] = v;
+    }
+    try {
+      Object.assign(body, readToolOptions(f, tool === 'NMAP' ? ['nmap'] : tool === 'ZAP' ? ['zap'] : []));
+    } catch (e) {
+      setError((e as Error).message);
+      return;
     }
     setSaving(true);
     setError(null);
@@ -83,6 +90,7 @@ export function ScanLauncher({ targetId, baseUrl, onFinished }: { targetId: stri
               <Input id="scan-ports" name="ports" placeholder="80,443" />
             </Field>
           )}
+          {(tool === 'NMAP' || tool === 'ZAP') && <ToolOptionFields key={tool} tools={[tool === 'NMAP' ? 'nmap' : 'zap']} idPrefix="launch" />}
           <div className="sm:col-span-2">
             <Button type="submit" loading={saving}>
               <Play className="h-4 w-4" aria-hidden />

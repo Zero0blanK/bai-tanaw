@@ -40,14 +40,27 @@ async function loadTarget(targetId: string) {
   return target;
 }
 
+/** Checks the ZAP options against what this server allows. Fails closed: active scans need explicit approval. */
+function zapOptions(zap: StartScanInput['zap']): Pick<ScanParams, 'zap'> {
+  if (!zap) return {};
+  if (zap.active_scan && !env.ZAP_ACTIVE_SCAN_ENABLED) {
+    throw new BadRequestError('Active ZAP scans are turned off on this server (ZAP_ACTIVE_SCAN_ENABLED=false)');
+  }
+  if (zap.spider_minutes !== undefined && zap.spider_minutes > env.ZAP_SPIDER_MAX_MINUTES) {
+    throw new BadRequestError(`The ZAP spider may run at most ${env.ZAP_SPIDER_MAX_MINUTES} minutes on this server`);
+  }
+  return { zap: { ...zap } };
+}
+
 /** Fills in defaults from the target and validates what each tool needs. */
 function buildParams(tool: StartScanInput['tool'], input: StartScanInput, baseUrl: string): ScanParams {
   const base = parseHttpUrl(baseUrl);
   if (!base) throw new BadRequestError('Target base URL is invalid');
   switch (tool) {
     case 'HTTP_CHECK':
-    case 'ZAP':
       return { url: input.url ?? baseUrl };
+    case 'ZAP':
+      return { url: input.url ?? baseUrl, ...zapOptions(input.zap) };
     case 'OPENAPI':
       // Without a URL the worker searches the target's in-scope hosts for the spec; with one it uses only that.
       return input.url ? { url: input.url } : { url: `${base.origin}/api/docs/openapi.json`, discover: true };
@@ -58,7 +71,7 @@ function buildParams(tool: StartScanInput['tool'], input: StartScanInput, baseUr
       const ports = (input.ports ?? env.NMAP_DEFAULT_PORTS).replace(/\s+/g, '');
       if (!isSafeNmapHost(host)) throw new BadRequestError('host must be a plain hostname or IPv4 address');
       if (!isSafeNmapPorts(ports)) throw new BadRequestError('ports must look like "80,443" or "8000-8100"');
-      return { host, ports };
+      return { host, ports, ...(input.nmap ? { nmap: { ...input.nmap } } : {}) };
     }
   }
 }
@@ -132,9 +145,9 @@ export const scanService = {
           const host = normalizeHost(base.hostname);
           const ports = fullRunPorts(target, host, input.ports);
           if (!ports) throw new AuthorizationError('no port the scope allows');
-          params = buildParams('NMAP', { tool, host, ports }, target.base_url);
+          params = buildParams('NMAP', { tool, host, ports, nmap: input.nmap }, target.base_url);
         } else {
-          params = buildParams(tool, { tool, url: tool === 'HTTP_CHECK' || tool === 'ZAP' ? input.url : undefined }, target.base_url);
+          params = buildParams(tool, { tool, url: tool === 'HTTP_CHECK' || tool === 'ZAP' ? input.url : undefined, zap: input.zap }, target.base_url);
         }
         const requests = scopeRequestsForScan(tool, params);
         if (!requests) throw new BadRequestError('invalid parameters');

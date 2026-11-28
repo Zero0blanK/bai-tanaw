@@ -28,6 +28,9 @@ export default defineConfig({
       CORS_ORIGIN: 'http://localhost:3000',
       STORAGE_LOCAL_DIR: join(tmpdir(), 'tanaw-api-test-storage'),
       ASSESSMENT_ALLOWED_HOSTS: 'bayawjobs.riomar.dev,bayawjobs-api.riomar.dev,localhost,127.0.0.1',
+      // Fixed here so the ZAP option limits don't depend on the developer's .env.
+      ZAP_ACTIVE_SCAN_ENABLED: 'false',
+      ZAP_SPIDER_MAX_MINUTES: '5',
     },
   },
 });

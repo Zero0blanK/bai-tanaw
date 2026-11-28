@@ -2,6 +2,7 @@
 // Pure functions only, so the API and the worker run exactly the same checks.
 // The API/worker wrappers add audit logging and turn a failed check into a 403.
 
+import type { NmapOptionsInput, ZapOptionsInput } from './schemas/api.js';
 import type { ScopeAssetType } from './enums/index.js';
 
 export interface ScopeRuleLike {
@@ -189,6 +190,10 @@ export interface ScanParams {
   host?: string;
   ports?: string;
   filename?: string;
+  /** NMAP only: the options the user picked (see NmapOptions). */
+  nmap?: NmapOptionsInput;
+  /** ZAP only: the options the user picked (see ZapOptions). */
+  zap?: ZapOptionsInput;
   /** Set when the scan is part of a "run all tools" assessment, shared by every scan of that run. */
   batch_id?: string;
   /** OPENAPI only: no URL was given, so the worker looks for the spec (see openApiCandidates). */

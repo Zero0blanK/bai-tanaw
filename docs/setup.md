@@ -206,6 +206,11 @@ Do these once, in this order:
 5. **Run an assessment.** Open the target and click **Run full assessment**. Findings appear in **Findings** by
    themselves; you then confirm, reject or mark each one as a false positive.
 
+   Open **Scan options (Nmap and ZAP)** under the button to pick, for this run only: Nmap timing (polite, normal or
+   aggressive) and service version detection; ZAP spider time, crawl depth and active scan. The server still decides
+   the limits: spider time can't exceed `ZAP_SPIDER_MAX_MINUTES`, and active scan is refused unless
+   `ZAP_ACTIVE_SCAN_ENABLED=true` (set it on both the API and the worker). **Run one tool** has the same options.
+
    The assessment runs in the worker, not in your browser: you can close the page or the browser, and it keeps
    going. When every tool and every AI reading has finished, the worker emails a summary to the person who started
    it (and to `NOTIFY_EMAIL_TO`). In development the email goes to **Mailpit**: open <http://localhost:8025> to read

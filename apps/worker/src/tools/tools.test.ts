@@ -149,6 +149,14 @@ describe('Nmap', () => {
     ]);
   });
 
+  it('applies the picked timing and version detection, and nothing else', () => {
+    expect(buildNmapArgs('a.dev', '80', { timing: 'T2', versionDetection: false })).toEqual([
+      '-T2', '-Pn', '--max-retries', '2', '-p', '80', '-oX', '-', '--', 'a.dev',
+    ]);
+    expect(() => buildNmapArgs('a.dev', '80', { timing: 'T5' })).toThrow(/timing/);
+    expect(() => buildNmapArgs('a.dev', '80', { timing: 'T3 --script=vuln' })).toThrow(/timing/);
+  });
+
   it('refuses unsafe hosts and ports before anything runs', () => {
     expect(() => buildNmapArgs('-iL/etc/passwd', '80')).toThrow(/host/);
     expect(() => buildNmapArgs('a.dev;id', '80')).toThrow(/host/);

@@ -33,6 +33,9 @@ const EnvSchema = z.object({
   // Same ZAP daemon as the worker; the API uses it only to manage add-ons in Settings.
   ZAP_API_URL: z.url().default('http://localhost:8090'),
   ZAP_API_KEY: z.string().optional(),
+  // Same values as the worker: limits on the ZAP options a user may pick per scan.
+  ZAP_ACTIVE_SCAN_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  ZAP_SPIDER_MAX_MINUTES: z.coerce.number().int().min(1).max(60).default(5),
 
   STORAGE_LOCAL_DIR: z.string().default('./storage'),
   MAX_IMPORT_SIZE_MB: z.coerce.number().positive().max(50).default(5),

@@ -56,7 +56,12 @@ async function runTool(
       }
       return deps.openapi(params.url as string);
     case 'NMAP': {
-      const out = await deps.nmap(params.host as string, params.ports as string, { bin: env.NMAP_BIN, timeoutMs: env.TOOL_TIMEOUT_MS });
+      const out = await deps.nmap(params.host as string, params.ports as string, {
+        bin: env.NMAP_BIN,
+        timeoutMs: env.TOOL_TIMEOUT_MS,
+        timing: params.nmap?.timing,
+        versionDetection: params.nmap?.version_detection,
+      });
       // Defence in depth: every host Nmap reports must be in scope too.
       await guard.assertAll(out.hosts.map((h) => ({ host: h.host, port: h.port })));
       return out;
@@ -65,8 +70,10 @@ async function runTool(
       return deps.zap(params.url as string, `tanaw-${scanId}`, {
         apiUrl: env.ZAP_API_URL,
         apiKey: env.ZAP_API_KEY,
-        spiderMaxMinutes: env.ZAP_SPIDER_MAX_MINUTES,
-        activeScan: env.ZAP_ACTIVE_SCAN_ENABLED,
+        // The server's limits win over what was stored with the scan.
+        spiderMaxMinutes: Math.min(params.zap?.spider_minutes ?? env.ZAP_SPIDER_MAX_MINUTES, env.ZAP_SPIDER_MAX_MINUTES),
+        maxDepth: params.zap?.max_depth,
+        activeScan: env.ZAP_ACTIVE_SCAN_ENABLED && (params.zap?.active_scan ?? true),
         timeoutMs: env.TOOL_TIMEOUT_MS,
         allows: (r) => guard.allows(r),
       });

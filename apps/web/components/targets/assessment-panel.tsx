@@ -3,12 +3,13 @@
 import type { JobStatus, ScanStatus } from '@tanaw/shared';
 import { Check, Loader2, Minus, Radar, ShieldCheck, Sparkles, TriangleAlert, UserCheck } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
 import { useApi } from '@/hooks/useApi';
 import { api, errorMessage } from '@/lib/api';
 import { cn, formatDateTime } from '@/lib/utils';
+import { readToolOptions, ToolOptionFields } from './tool-options';
 
 interface AssessmentScan {
   id: string;
@@ -198,6 +199,7 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
   const assessment = useApi<Assessment>(`/targets/${targetId}/assessment`);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const optionsRef = useRef<HTMLFormElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const a = assessment.data;
   const busy =
@@ -216,11 +218,18 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
   }, [busy, reload, onChange]);
 
   async function run() {
-    setStarting(true);
     setError(null);
     setNotice(null);
+    let body: ReturnType<typeof readToolOptions> = {};
     try {
-      const res = await api<{ runs: unknown[]; skipped: Array<{ tool: string; reason: string }> }>(`/targets/${targetId}/scans/all`, { method: 'POST', body: {} });
+      body = optionsRef.current ? readToolOptions(new FormData(optionsRef.current), ['nmap', 'zap']) : {};
+    } catch (e) {
+      setError((e as Error).message);
+      return;
+    }
+    setStarting(true);
+    try {
+      const res = await api<{ runs: unknown[]; skipped: Array<{ tool: string; reason: string }> }>(`/targets/${targetId}/scans/all`, { method: 'POST', body });
       if (res.data.skipped.length > 0) setNotice(`Skipped ${res.data.skipped.map((s) => s.tool.replace('_', ' ')).join(', ')}: outside the scope rules.`);
       await reload();
       onChange();
@@ -256,6 +265,14 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
       </div>
       <div className="px-5 py-4">
         {assessment.error ? <Alert kind="error">{assessment.error}</Alert> : <Track steps={steps} />}
+        {canRun && (
+          <details className="mt-5 border-t border-ink-200 pt-3">
+            <summary className="cursor-pointer text-sm font-bold text-black">Scan options (Nmap and ZAP)</summary>
+            <form ref={optionsRef} onSubmit={(e) => e.preventDefault()} className="mt-3 grid max-w-3xl grid-cols-1 gap-3 sm:grid-cols-2" noValidate>
+              <ToolOptionFields tools={['nmap', 'zap']} idPrefix="assess" />
+            </form>
+          </details>
+        )}
         {(error || notice) && (
           <div className="mt-5 space-y-2">
             {error && <Alert kind="error">{error}</Alert>}

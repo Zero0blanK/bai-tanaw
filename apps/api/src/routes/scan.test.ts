@@ -14,11 +14,13 @@ const samples = new URL('../../../../samples/reports/', import.meta.url);
 const sample = (name: string) => readFile(new URL(name, samples));
 
 describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
-  const app = createApp();
+  let app = createApp();
   let token: string;
 
   beforeEach(async () => {
     await resetDb();
+    // A fresh app per test also resets the login rate limiter, so adding tests never trips it.
+    app = createApp();
     enqueue.mockClear();
     enqueue.mockImplementation(async (_type: string, jobId: string) => jobId);
     const assessor = await createUser('ASSESSOR');
@@ -115,6 +117,35 @@ describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
       const viewerToken = (await login(app, viewer.email)).token;
       expect((await as(request(app).post(`/api/targets/${id}/scans`), viewerToken).send({ tool: 'DNS' })).status).toBe(403);
       expect((await as(request(app).get(`/api/targets/${id}/scans`), viewerToken)).status).toBe(200);
+    });
+  });
+
+  describe('Nmap and ZAP options', () => {
+    it('stores the picked options on the scan, per tool', async () => {
+      const id = await target();
+      const nmap = await as(request(app).post(`/api/targets/${id}/scans`)).send({ tool: 'NMAP', nmap: { timing: 'T2', version_detection: false } });
+      expect(nmap.body.data.scan.params).toEqual({ host: 'bayawjobs.riomar.dev', ports: '80,443', nmap: { timing: 'T2', version_detection: false } });
+      const zap = await as(request(app).post(`/api/targets/${id}/scans`)).send({ tool: 'ZAP', zap: { spider_minutes: 3, max_depth: 8 } });
+      expect(zap.body.data.scan.params).toEqual({ url: 'https://bayawjobs.riomar.dev', zap: { spider_minutes: 3, max_depth: 8 } });
+
+      const run = await as(request(app).post(`/api/targets/${id}/scans/all`)).send({ nmap: { timing: 'T4' }, zap: { max_depth: 2 } });
+      const runs = run.body.data.runs as Array<{ scan: { tool: string; params: Record<string, unknown> } }>;
+      expect(runs.find((r) => r.scan.tool === 'NMAP')?.scan.params.nmap).toEqual({ timing: 'T4' });
+      expect(runs.find((r) => r.scan.tool === 'ZAP')?.scan.params.zap).toEqual({ max_depth: 2 });
+      expect(runs.find((r) => r.scan.tool === 'HTTP_CHECK')?.scan.params).not.toHaveProperty('zap');
+    });
+
+    it('refuses options the server does not allow, and unknown ones', async () => {
+      const id = await target();
+      const bad = [
+        { tool: 'ZAP', zap: { active_scan: true } },
+        { tool: 'ZAP', zap: { spider_minutes: 6 } },
+        { tool: 'ZAP', zap: { max_depth: 11 } },
+        { tool: 'NMAP', nmap: { timing: 'T5' } },
+        { tool: 'NMAP', nmap: { scripts: 'vuln' } },
+      ];
+      for (const body of bad) expect((await as(request(app).post(`/api/targets/${id}/scans`)).send(body)).status, JSON.stringify(body)).toBe(400);
+      expect(enqueue).not.toHaveBeenCalled();
     });
   });
 

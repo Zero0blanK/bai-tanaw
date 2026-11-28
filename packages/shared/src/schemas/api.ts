@@ -164,17 +164,42 @@ export const ScopeCheckBody = z
 
 // ─── Scans ────────────────────────────────────────────────────────────────────
 
+/** Nmap timing templates a user may pick: polite, normal, aggressive. Never raw flags. */
+export const NMAP_TIMINGS = ['T2', 'T3', 'T4'] as const;
+export const NmapOptions = z
+  .object({
+    timing: z.enum(NMAP_TIMINGS).optional(),
+    /** -sV: ask each open port what service and version it runs. */
+    version_detection: z.boolean().optional(),
+  })
+  .strict();
+
+export const ZAP_MAX_DEPTH = 10;
+export const ZapOptions = z
+  .object({
+    /** Capped again by the server's ZAP_SPIDER_MAX_MINUTES. */
+    spider_minutes: z.number().int().min(1).max(60).optional(),
+    max_depth: z.number().int().min(1).max(ZAP_MAX_DEPTH).optional(),
+    /** Attacks the target. Refused unless the server sets ZAP_ACTIVE_SCAN_ENABLED=true. */
+    active_scan: z.boolean().optional(),
+  })
+  .strict();
+
 export const StartScanBody = z.object({
   tool: z.enum(RUNNABLE_TOOLS),
   url: httpUrl('url').optional(),
   host: z.string().trim().min(1).max(253).optional(),
   ports: portSpec.optional(),
+  nmap: NmapOptions.optional(),
+  zap: ZapOptions.optional(),
 });
 
-/** Runs every tool against the target in one go. Optional overrides: start URL (HTTP check, ZAP) and Nmap ports. */
+/** Runs every tool against the target in one go. Optional overrides: start URL (HTTP check, ZAP), Nmap ports and options, ZAP options. */
 export const RunAllScansBody = z.object({
   url: httpUrl('url').optional(),
   ports: portSpec.optional(),
+  nmap: NmapOptions.optional(),
+  zap: ZapOptions.optional(),
 });
 
 export const ScanResultsQuery = paginationQuery.extend({
@@ -245,6 +270,8 @@ export type AddScopeRuleInput = z.infer<typeof AddScopeRuleBody>;
 export type ScopeCheckInput = z.infer<typeof ScopeCheckBody>;
 export type StartScanInput = z.infer<typeof StartScanBody>;
 export type RunAllScansInput = z.infer<typeof RunAllScansBody>;
+export type NmapOptionsInput = z.infer<typeof NmapOptions>;
+export type ZapOptionsInput = z.infer<typeof ZapOptions>;
 export type ListFindingsInput = z.infer<typeof ListFindingsQuery>;
 export type CreateFindingInput = z.infer<typeof CreateFindingBody>;
 export type VerifyFindingInput = z.infer<typeof VerifyFindingBody>;

@@ -1,19 +1,30 @@
 // Nmap service detection (WSTG-INFO-02, NIST 800-115 discovery). Non-destructive by design:
-// -sV (version detection) at -T3 (normal timing), no scripts, no OS detection, no UDP.
+// -sV (version detection) at -T3 (normal timing) unless the user picked otherwise, no scripts, no OS detection, no UDP.
+// Users choose from a fixed set (timing T2-T4, version detection on/off), never raw flags.
 // Runs with execFile and an argument array; host and ports are validated first.
 
 import { execFile } from 'node:child_process';
-import { isSafeNmapHost, isSafeNmapPorts, type ScanResultInput } from '@tanaw/shared';
+import { isSafeNmapHost, isSafeNmapPorts, NMAP_TIMINGS, type ScanResultInput } from '@tanaw/shared';
 import { parseNmapXml } from '@tanaw/shared/node';
 import type { ToolOutput } from './http.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
-export function buildNmapArgs(host: string, ports: string): string[] {
+export interface NmapRunOptions {
+  timing?: string | undefined;
+  versionDetection?: boolean | undefined;
+}
+
+const TIMINGS = new Set<string>(NMAP_TIMINGS);
+
+export function buildNmapArgs(host: string, ports: string, options: NmapRunOptions = {}): string[] {
   if (!isSafeNmapHost(host)) throw new Error('Refusing to run Nmap: invalid host');
   if (!isSafeNmapPorts(ports)) throw new Error('Refusing to run Nmap: invalid ports');
+  const timing = options.timing ?? 'T3';
+  // Stored params are re-checked here: only the known templates ever reach the command line.
+  if (!TIMINGS.has(timing)) throw new Error('Refusing to run Nmap: invalid timing');
   // "--" ends option parsing, so the host can never be read as a flag.
-  return ['-sV', '-T3', '-Pn', '--max-retries', '2', '-p', ports, '-oX', '-', '--', host];
+  return [...(options.versionDetection === false ? [] : ['-sV']), `-${timing}`, '-Pn', '--max-retries', '2', '-p', ports, '-oX', '-', '--', host];
 }
 
 export type ExecFileFn = (
@@ -37,9 +48,9 @@ const defaultExec: ExecFileFn = (file, args, options) =>
 export async function runNmap(
   host: string,
   ports: string,
-  options: { bin: string; timeoutMs: number; exec?: ExecFileFn },
+  options: { bin: string; timeoutMs: number; exec?: ExecFileFn } & NmapRunOptions,
 ): Promise<ToolOutput<ScanResultInput> & { hosts: Array<{ host: string; port?: number | undefined }> }> {
-  const args = buildNmapArgs(host, ports);
+  const args = buildNmapArgs(host, ports, options);
   const { stdout } = await (options.exec ?? defaultExec)(options.bin, args, {
     timeout: options.timeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
