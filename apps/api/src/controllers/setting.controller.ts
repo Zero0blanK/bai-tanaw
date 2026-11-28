@@ -1,6 +1,7 @@
 import { AiSettingsBody } from '@tanaw/shared';
 import type { Request, Response } from 'express';
 import { settingService } from '../services/setting.service.js';
+import { zapAddonService } from '../services/zapAddon.service.js';
 import { ok } from '../utils/apiResponse.js';
 import { currentActor } from '../utils/request.js';
 
@@ -15,5 +16,17 @@ export const settingController = {
 
   async testAi(_req: Request, res: Response) {
     ok(res, await settingService.testAi());
+  },
+
+  async listZapAddons(_req: Request, res: Response) {
+    ok(res, await zapAddonService.list());
+  },
+
+  async installZapAddon(req: Request, res: Response) {
+    ok(res, await zapAddonService.install(String(req.params.addonId), currentActor(req)), 'Add-on installed');
+  },
+
+  async uninstallZapAddon(req: Request, res: Response) {
+    ok(res, await zapAddonService.uninstall(String(req.params.addonId), currentActor(req)), 'Add-on removed');
   },
 };

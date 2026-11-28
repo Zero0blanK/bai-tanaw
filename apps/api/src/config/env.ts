@@ -30,6 +30,9 @@ const EnvSchema = z.object({
   AI_DAILY_LIMIT: z.coerce.number().int().min(0).default(20),
 
   NMAP_DEFAULT_PORTS: z.string().default('80,443'),
+  // Same ZAP daemon as the worker; the API uses it only to manage add-ons in Settings.
+  ZAP_API_URL: z.url().default('http://localhost:8090'),
+  ZAP_API_KEY: z.string().optional(),
 
   STORAGE_LOCAL_DIR: z.string().default('./storage'),
   MAX_IMPORT_SIZE_MB: z.coerce.number().positive().max(50).default(5),

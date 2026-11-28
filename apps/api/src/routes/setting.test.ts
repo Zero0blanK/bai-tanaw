@@ -98,3 +98,87 @@ describe.skipIf(!hasTestDb)('AI settings', () => {
     expect((await as(request(app).post('/api/settings/ai/test'))).body.data).toMatchObject({ ok: false, detail: expect.stringMatching(/rejected/) });
   });
 });
+
+describe.skipIf(!hasTestDb)('ZAP add-ons', () => {
+  let app = createApp();
+  let admin: string;
+
+  beforeEach(async () => {
+    await resetDb();
+    app = createApp();
+    const user = await createUser('ADMIN');
+    admin = (await login(app, user.email)).token;
+  });
+  afterEach(() => vi.restoreAllMocks());
+  afterAll(() => prisma.$disconnect());
+
+  const as = (req: request.Test, bearer = admin) => req.set('authorization', `Bearer ${bearer}`);
+
+  /** Fakes the ZAP daemon: records every autoupdate call and answers like ZAP does. */
+  function fakeZap(answer: (name: string, id: string | null) => Response) {
+    const calls: Array<{ name: string; id: string | null; key: string | null }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      const name = url.pathname.split('/')[4] ?? '';
+      calls.push({ name, id: url.searchParams.get('id'), key: new Headers(init?.headers).get('x-zap-api-key') });
+      return answer(name, url.searchParams.get('id'));
+    });
+    return calls;
+  }
+
+  it('merges installed and marketplace add-ons, installed first', async () => {
+    fakeZap((name) =>
+      name === 'installedAddons'
+        ? Response.json({ installedAddons: [{ id: 'pscan', name: 'Passive scanner', mandatory: 'true', status: 'release' }] })
+        : Response.json({
+            marketplaceAddons: [
+              { id: 'ascanrulesBeta', name: 'Active scan rules (beta)', installationStatus: 'AVAILABLE', status: 'beta', infoUrl: 'https://www.zaproxy.org/x' },
+              { id: 'bad id!', name: 'Dropped' },
+              { id: 'pscan', name: 'Passive scanner', installationStatus: 'INSTALLED' },
+            ],
+          }),
+    );
+    const res = await as(request(app).get('/api/settings/zap/addons'));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([
+      expect.objectContaining({ id: 'pscan', installed: true, mandatory: true }),
+      expect.objectContaining({ id: 'ascanrulesBeta', installed: false, status: 'beta', info_url: 'https://www.zaproxy.org/x' }),
+    ]);
+  });
+
+  it('installs and uninstalls by id and audits both', async () => {
+    const calls = fakeZap(() => Response.json({ Result: 'OK' }));
+    expect((await as(request(app).post('/api/settings/zap/addons/ascanrulesBeta'))).body.data).toEqual({ id: 'ascanrulesBeta', installed: true });
+    expect((await as(request(app).delete('/api/settings/zap/addons/ascanrulesBeta'))).body.data).toEqual({ id: 'ascanrulesBeta', installed: false });
+    expect(calls.map((c) => [c.name, c.id])).toEqual([
+      ['installAddon', 'ascanrulesBeta'],
+      ['uninstallAddon', 'ascanrulesBeta'],
+    ]);
+    const logs = await prisma.auditLog.findMany({ where: { action: 'settings_updated' }, orderBy: { created_at: 'asc' } });
+    expect(logs.map((l) => l.metadata)).toEqual([
+      { setting: 'zap_addons', change: 'installed', addon_id: 'ascanrulesBeta' },
+      { setting: 'zap_addons', change: 'uninstalled', addon_id: 'ascanrulesBeta' },
+    ]);
+  });
+
+  it('rejects bad ids before calling ZAP, and passes ZAP errors on', async () => {
+    const calls = fakeZap(() => Response.json({ code: 'does_not_exist', message: 'Add-on does not exist' }, { status: 400 }));
+    expect((await as(request(app).post('/api/settings/zap/addons/a.b'))).status).toBe(400);
+    expect(calls).toHaveLength(0);
+    const res = await as(request(app).post('/api/settings/zap/addons/nope'));
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/does not exist/);
+  });
+
+  it('answers 503 when ZAP is down', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
+    expect((await as(request(app).get('/api/settings/zap/addons'))).status).toBe(503);
+  });
+
+  it('is admin-only', async () => {
+    const assessor = await createUser('ASSESSOR');
+    const token = (await login(app, assessor.email)).token;
+    expect((await as(request(app).get('/api/settings/zap/addons'), token)).status).toBe(403);
+    expect((await as(request(app).post('/api/settings/zap/addons/x'), token)).status).toBe(403);
+  });
+});
