@@ -75,6 +75,7 @@ async function runTool(
         // The server's limits win over what was stored with the scan.
         spiderMaxMinutes: Math.min(params.zap?.spider_minutes ?? env.ZAP_SPIDER_MAX_MINUTES, env.ZAP_SPIDER_MAX_MINUTES),
         maxDepth: params.zap?.max_depth,
+        ruleSets: params.zap?.rule_sets,
         activeScan: env.ZAP_ACTIVE_SCAN_ENABLED && (params.zap?.active_scan ?? true),
         timeoutMs: env.TOOL_TIMEOUT_MS,
         allows: (r) => guard.allows(r),

@@ -125,8 +125,8 @@ describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
       const id = await target();
       const nmap = await as(request(app).post(`/api/targets/${id}/scans`)).send({ tool: 'NMAP', nmap: { timing: 'T2', version_detection: false } });
       expect(nmap.body.data.scan.params).toEqual({ host: 'bayawjobs.riomar.dev', ports: '80,443', nmap: { timing: 'T2', version_detection: false } });
-      const zap = await as(request(app).post(`/api/targets/${id}/scans`)).send({ tool: 'ZAP', zap: { spider_minutes: 3, max_depth: 8 } });
-      expect(zap.body.data.scan.params).toEqual({ url: 'https://bayawjobs.riomar.dev', zap: { spider_minutes: 3, max_depth: 8 } });
+      const zap = await as(request(app).post(`/api/targets/${id}/scans`)).send({ tool: 'ZAP', zap: { spider_minutes: 3, max_depth: 8, rule_sets: ['release', 'beta', 'release'] } });
+      expect(zap.body.data.scan.params).toEqual({ url: 'https://bayawjobs.riomar.dev', zap: { spider_minutes: 3, max_depth: 8, rule_sets: ['release', 'beta'] } });
 
       const run = await as(request(app).post(`/api/targets/${id}/scans/all`)).send({ nmap: { timing: 'T4' }, zap: { max_depth: 2 } });
       const runs = run.body.data.runs as Array<{ scan: { tool: string; params: Record<string, unknown> } }>;
@@ -141,6 +141,9 @@ describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
         { tool: 'ZAP', zap: { active_scan: true } },
         { tool: 'ZAP', zap: { spider_minutes: 6 } },
         { tool: 'ZAP', zap: { max_depth: 11 } },
+        { tool: 'ZAP', zap: { rule_sets: [] } },
+        { tool: 'ZAP', zap: { rule_sets: ['experimental'] } },
+        { tool: 'NMAP', nmap: { flags: '-oN /tmp/out' } },
         { tool: 'NMAP', nmap: { timing: 'T5' } },
         { tool: 'NMAP', nmap: { scripts: 'vuln' } },
       ];

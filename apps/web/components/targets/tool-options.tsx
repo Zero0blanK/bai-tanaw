@@ -1,6 +1,6 @@
 'use client';
 
-import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZapOptions, type NmapOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
+import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZAP_RULE_SETS, ZapOptions, type NmapOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
 import { Field, Input, Select } from '@/components/ui/form';
 
 const TIMING_LABEL: Record<(typeof NMAP_TIMINGS)[number], string> = {
@@ -47,6 +47,21 @@ export function ToolOptionFields({ tools, idPrefix }: { tools: Array<'nmap' | 'z
           <Field label="ZAP crawl depth" htmlFor={id('zap-depth')} hint={`How many links deep the spider goes (1-${ZAP_MAX_DEPTH}, default 5).`}>
             <Input id={id('zap-depth')} name="zap_depth" type="number" inputMode="numeric" min={1} max={ZAP_MAX_DEPTH} step={1} />
           </Field>
+          <fieldset className="sm:col-span-2">
+            <legend className="text-sm font-bold text-black">ZAP rule sets</legend>
+            <p className="mt-0.5 text-xs text-ink-500">
+              Release rules are stable. Beta and alpha rules come from the Beta and Alpha rule add-ons (Settings → ZAP add-ons): they
+              find more, with more false positives. Unticked sets are switched off for this scan only.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-4">
+              {ZAP_RULE_SETS.map((set) => (
+                <label key={set} className="flex items-center gap-2 text-sm text-ink-700">
+                  <input type="checkbox" name="zap_rule_sets" value={set} defaultChecked />
+                  {set[0]?.toUpperCase() + set.slice(1)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <label className="flex items-start gap-2 text-sm text-ink-700 sm:col-span-2">
             <input type="checkbox" name="zap_active" className="mt-1" />
             <span>
@@ -68,6 +83,13 @@ function wholeNumber(raw: FormDataEntryValue | null, label: string): number | un
   return Number(text);
 }
 
+/** All three ticked means "whatever ZAP has on", so nothing is sent; none ticked is an error. */
+function ruleSets(form: FormData): { rule_sets?: string[] } {
+  const picked = form.getAll('zap_rule_sets').map(String);
+  if (picked.length === 0) throw new Error('Pick at least one ZAP rule set');
+  return picked.length === ZAP_RULE_SETS.length ? {} : { rule_sets: picked };
+}
+
 /** Builds the nmap/zap request fields from the form. Throws an Error with a readable message when a value is invalid. */
 export function readToolOptions(form: FormData, tools: Array<'nmap' | 'zap'>): { nmap?: NmapOptionsInput; zap?: ZapOptionsInput } {
   const out: { nmap?: NmapOptionsInput; zap?: ZapOptionsInput } = {};
@@ -86,6 +108,7 @@ export function readToolOptions(form: FormData, tools: Array<'nmap' | 'zap'>): {
       spider_minutes: wholeNumber(form.get('zap_minutes'), 'ZAP spider time'),
       max_depth: wholeNumber(form.get('zap_depth'), 'ZAP crawl depth'),
       ...(form.get('zap_active') === 'on' ? { active_scan: true } : {}),
+      ...ruleSets(form),
     };
     const parsed = ZapOptions.safeParse(Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined)));
     if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));

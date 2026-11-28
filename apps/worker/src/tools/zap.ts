@@ -7,6 +7,7 @@
 import type { ScanResultInput } from '@tanaw/shared';
 import { parseZapJson, redact } from '@tanaw/shared/node';
 import { ZAP_MAX_DEPTH } from '@tanaw/shared';
+import { logger } from '../config/logger.js';
 import type { ToolOutput } from './http.js';
 
 export interface ZapOptions {
@@ -16,6 +17,8 @@ export interface ZapOptions {
   /** How many links deep the spider follows (1-10). */
   maxDepth?: number | undefined;
   activeScan: boolean;
+  /** Only rules of these maturities run (release, beta, alpha); others are off for this scan and restored after. */
+  ruleSets?: readonly string[] | undefined;
   timeoutMs: number;
   /** Scope guard for every URL ZAP reports back. */
   allows: (request: { url: string }) => Promise<boolean>;
@@ -83,58 +86,97 @@ async function filterInScope(results: ScanResultInput[], allows: ZapOptions['all
   return kept;
 }
 
+interface ZapScanner {
+  id?: unknown;
+  enabled?: unknown;
+  quality?: unknown;
+}
+
+/** Enabled rules whose maturity wasn't picked. Unknown maturities (deprecated, example…) count as not picked. */
+async function rulesToSwitchOff(zap: ZapClient, component: 'pscan' | 'ascan', ruleSets: readonly string[]): Promise<string[]> {
+  const { scanners = [] } = await zap.json<{ scanners?: ZapScanner[] }>(component, 'view', 'scanners');
+  return scanners
+    .filter((s) => s.enabled === 'true' && typeof s.id === 'string' && /^\d+$/.test(s.id) && !ruleSets.includes(String(s.quality)))
+    .map((s) => s.id as string);
+}
+
 export function runZap(url: string, contextName: string, options: ZapOptions): Promise<ToolOutput<ScanResultInput>> {
   return serialized(async () => {
     const zap = new ZapClient(options.apiUrl, options.apiKey, options.fetchImpl);
     const pollMs = options.pollMs ?? 2_000;
     const deadline = Date.now() + options.timeoutMs;
 
-    await zap.json('core', 'action', 'newSession', { overwrite: true });
-    const { contextId } = await zap.json<{ contextId: string }>('context', 'action', 'newContext', { contextName });
-    await zap.json('context', 'action', 'includeInContext', { contextName, regex: `^${escapeRegex(url)}.*` });
-    await zap.json('spider', 'action', 'setOptionMaxDuration', { Integer: options.spiderMaxMinutes });
-    await zap.json('spider', 'action', 'setOptionMaxDepth', { Integer: Math.min(Math.max(options.maxDepth ?? 5, 1), ZAP_MAX_DEPTH) });
+    // Switch off the rule sets nobody picked, and always switch them back on: the daemon is shared.
+    const switchedOff = { pscan: [] as string[], ascan: [] as string[] };
+    try {
+      if (options.ruleSets) {
+        switchedOff.pscan = await rulesToSwitchOff(zap, 'pscan', options.ruleSets);
+        if (switchedOff.pscan.length > 0) await zap.json('pscan', 'action', 'disableScanners', { ids: switchedOff.pscan.join(',') });
+        if (options.activeScan) {
+          switchedOff.ascan = await rulesToSwitchOff(zap, 'ascan', options.ruleSets);
+          if (switchedOff.ascan.length > 0) await zap.json('ascan', 'action', 'disableScanners', { ids: switchedOff.ascan.join(',') });
+        }
+      }
+      return await scanOnce(zap, url, contextName, options, pollMs, deadline);
+    } finally {
+      // A failed restore must not replace the scan's own result or error, so it is logged instead of thrown.
+      for (const component of ['pscan', 'ascan'] as const) {
+        const ids = switchedOff[component];
+        if (ids.length === 0) continue;
+        await zap.json(component, 'action', 'enableScanners', { ids: ids.join(',') }).catch((error: unknown) => {
+          logger.error('Could not switch ZAP rules back on', { component, rules: ids.length, error: (error as Error).message });
+        });
+      }
+    }
+  });
+}
 
-    await zap.json('core', 'action', 'accessUrl', { url, followRedirects: false });
-    const { scan: spiderId } = await zap.json<{ scan: string }>('spider', 'action', 'scan', {
+async function scanOnce(zap: ZapClient, url: string, contextName: string, options: ZapOptions, pollMs: number, deadline: number): Promise<ToolOutput<ScanResultInput>> {
+  await zap.json('core', 'action', 'newSession', { overwrite: true });
+  const { contextId } = await zap.json<{ contextId: string }>('context', 'action', 'newContext', { contextName });
+  await zap.json('context', 'action', 'includeInContext', { contextName, regex: `^${escapeRegex(url)}.*` });
+  await zap.json('spider', 'action', 'setOptionMaxDuration', { Integer: options.spiderMaxMinutes });
+  await zap.json('spider', 'action', 'setOptionMaxDepth', { Integer: Math.min(Math.max(options.maxDepth ?? 5, 1), ZAP_MAX_DEPTH) });
+
+  await zap.json('core', 'action', 'accessUrl', { url, followRedirects: false });
+  const { scan: spiderId } = await zap.json<{ scan: string }>('spider', 'action', 'scan', {
+    url,
+    contextName,
+    recurse: true,
+    subtreeOnly: true,
+  });
+  await waitFor(
+    async () => (await zap.json<{ status: string }>('spider', 'view', 'status', { scanId: spiderId })).status === '100',
+    deadline,
+    pollMs,
+    'spider',
+  );
+
+  if (options.activeScan) {
+    const { scan: ascanId } = await zap.json<{ scan: string }>('ascan', 'action', 'scan', {
       url,
-      contextName,
+      contextId,
       recurse: true,
-      subtreeOnly: true,
+      inScopeOnly: true,
     });
     await waitFor(
-      async () => (await zap.json<{ status: string }>('spider', 'view', 'status', { scanId: spiderId })).status === '100',
+      async () => (await zap.json<{ status: string }>('ascan', 'view', 'status', { scanId: ascanId })).status === '100',
       deadline,
       pollMs,
-      'spider',
+      'active scan',
     );
+  }
 
-    if (options.activeScan) {
-      const { scan: ascanId } = await zap.json<{ scan: string }>('ascan', 'action', 'scan', {
-        url,
-        contextId,
-        recurse: true,
-        inScopeOnly: true,
-      });
-      await waitFor(
-        async () => (await zap.json<{ status: string }>('ascan', 'view', 'status', { scanId: ascanId })).status === '100',
-        deadline,
-        pollMs,
-        'active scan',
-      );
-    }
+  await waitFor(
+    async () => Number((await zap.json<{ recordsToScan: string }>('pscan', 'view', 'recordsToScan')).recordsToScan) === 0,
+    deadline,
+    pollMs,
+    'passive scan',
+  );
 
-    await waitFor(
-      async () => Number((await zap.json<{ recordsToScan: string }>('pscan', 'view', 'recordsToScan')).recordsToScan) === 0,
-      deadline,
-      pollMs,
-      'passive scan',
-    );
+  const report = await zap.jsonReport();
+  await zap.json('context', 'action', 'removeContext', { contextName }).catch(() => undefined);
 
-    const report = await zap.jsonReport();
-    await zap.json('context', 'action', 'removeContext', { contextName }).catch(() => undefined);
-
-    const parsed = parseZapJson(report);
-    return { results: await filterInScope(parsed.results, options.allows), raw: { ext: 'json', content: redact(report) } };
-  });
+  const parsed = parseZapJson(report);
+  return { results: await filterInScope(parsed.results, options.allows), raw: { ext: 'json', content: redact(report) } };
 }
