@@ -31,6 +31,11 @@ export async function enqueueJob(type: JobType, jobId: string): Promise<string> 
   return job.id ?? jobId;
 }
 
+/** BullMQ's state for a job id ('unknown' when it was removed or never added). */
+export async function getQueueJobState(jobId: string): Promise<string> {
+  return getQueue().getJobState(jobId);
+}
+
 export async function closeQueue(): Promise<void> {
   await queue?.close();
   queue = undefined;

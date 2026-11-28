@@ -9,6 +9,7 @@ import { prisma } from './config/prisma.js';
 import { createRedisConnection } from './config/redis.js';
 import { processJob } from './jobs/processJob.js';
 import { closeAssessmentEmail } from './lib/assessmentEmail.js';
+import { failOrphanedJob, recoverOrphanedJobs } from './lib/recovery.js';
 import { closeScanLog } from './lib/scanLog.js';
 import { closeQueue } from './lib/queue.js';
 
@@ -23,7 +24,13 @@ const worker = new Worker<QueueJobData>(
   { connection, concurrency: env.WORKER_CONCURRENCY },
 );
 
+let recovered = false;
 worker.on('ready', () => {
+  // Once per start: close jobs that failed while no worker was running.
+  if (!recovered) {
+    recovered = true;
+    void recoverOrphanedJobs().catch((error: unknown) => logger.error('Orphaned job sweep failed', { error: (error as Error).message }));
+  }
   logger.info('Worker ready', { queue: ASSESSMENT_QUEUE, concurrency: env.WORKER_CONCURRENCY });
   if (env.ALLOWED_HOSTS.length === 0) {
     logger.warn('ASSESSMENT_ALLOWED_HOSTS is empty: every tool run will be blocked');
@@ -31,6 +38,13 @@ worker.on('ready', () => {
 });
 worker.on('failed', (job, err) => {
   logger.error('Job failed', { bull_job_id: job?.id, error: err.message });
+  // processJob records its own failures; a job BullMQ gives up on (stalled too often: its worker died) isn't.
+  const final = job && (job.attemptsMade >= (job.opts.attempts ?? 1) || err.name === 'UnrecoverableError');
+  if (!job || !final) return;
+  const reason = /stalled/i.test(err.message) ? 'The worker stopped during this job (restarted or crashed). Run it again.' : `Job failed: ${err.message}`;
+  void failOrphanedJob(job.data.jobId, reason).catch((error: unknown) => {
+    logger.error('Could not close the failed job', { job_id: job.data.jobId, error: (error as Error).message });
+  });
 });
 // Redis reconnects forever; log each distinct error once instead of on every retry.
 let lastError = '';

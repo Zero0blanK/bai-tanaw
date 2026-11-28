@@ -61,10 +61,29 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let lock: Promise<unknown> = Promise.resolve();
+let running = 0;
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = lock.then(fn, fn);
+  const tracked = async () => {
+    running += 1;
+    try {
+      return await fn();
+    } finally {
+      running -= 1;
+    }
+  };
+  const run = lock.then(tracked, tracked);
   lock = run.catch(() => undefined);
   return run;
+}
+
+/** True while this process is running a ZAP scan, so recovery never stops a scan that is still being watched. */
+export const isZapBusy = () => running > 0;
+
+/** Stops every spider and active scan in the daemon (used for a scan whose worker died). */
+export async function stopAllZapScans(apiUrl: string, apiKey: string | undefined, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const zap = new ZapClient(apiUrl, apiKey, fetchImpl);
+  await zap.json('ascan', 'action', 'stopAllScans');
+  await zap.json('spider', 'action', 'stopAllScans');
 }
 
 async function waitFor(check: () => Promise<boolean>, deadline: number, pollMs: number, what: string) {
