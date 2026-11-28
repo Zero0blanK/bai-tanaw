@@ -1,6 +1,7 @@
 # Bai-Tanaw local stack (the demo runs on one machine; see docs/demo.md).
-#   Infrastructure only (for npm run dev:*):  docker compose up -d postgres redis zap
-#   Everything:                                docker compose --profile app up -d --build
+#   Infrastructure only (for npm run dev):  npm run infra:up   (postgres, redis, zap, mailpit + the Nmap image)
+#   Everything in Docker:                   npm run demo:up    (docker compose --profile app up -d --build)
+#   Newer base images, then rebuild:        npm run demo:update
 # Every published port is bound to 127.0.0.1, so nothing is reachable from the network.
 name: tanaw
 
@@ -33,7 +34,8 @@ services:
       interval: 5s
       retries: 10
 
-  # OWASP ZAP in daemon mode. The worker drives it through the ZAP API (spider + passive scan).
+  # OWASP ZAP in daemon mode. The worker drives it through the ZAP API (spider, passive scan, and active scan only
+  # when ZAP_ACTIVE_SCAN_ENABLED=true); the API installs add-ons through it (Settings → ZAP add-ons).
   # Published on 127.0.0.1 only (for the dev worker on the host); never expose it publicly.
   # host.docker.internal lets it reach a target running on this machine (e.g. Bayaw Jobs via wrangler dev).
   zap:
@@ -55,10 +57,10 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  # Mailpit catches every email the worker sends, so assessment emails can be read at http://localhost:8025
-  # without delivering anything. Nothing leaves this computer.
+  # Mailpit catches every email Bai-Tanaw sends (result emails, Settings → Email → Send test), so they can be read at
+  # http://localhost:8025 without delivering anything. Nothing leaves this computer. Mail is kept in memory only.
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.34.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:1025:1025"
@@ -89,6 +91,10 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-tanaw}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-tanaw}
       REDIS_URL: redis://redis:6379
       ZAP_API_URL: http://zap:8090
+      # Same mail host as the worker, for Settings → Email → Send test. Set SMTP_DOCKER_HOST for a real mail server.
+      SMTP_HOST: ${SMTP_DOCKER_HOST:-mailpit}
+      # Shown as the default in Settings → AI; the worker is the one that calls it.
+      OLLAMA_URL: ${OLLAMA_DOCKER_URL:-http://host.docker.internal:11434}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
     ports:
       - "127.0.0.1:${API_PORT:-4000}:4000"

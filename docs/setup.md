@@ -252,6 +252,10 @@ To scan Bayaw Jobs running on your own computer, see [demo.md](demo.md) (it expl
 | Stop the Path B apps | Press `Ctrl+C` in the `npm run dev` terminal |
 | Stop the Path B database and scanners | `docker compose down` |
 | Get the latest code | `git pull`, then `npm install`, then `npm run demo:up` (Path A) or `npm run db:deploy` (Path B) |
+| Check that the Docker images still build, without starting them | `npm run demo:build` |
+| Get newer base images (Postgres 16, Redis 7, ZAP stable, Node 22; Mailpit stays on its pinned version), then rebuild and restart | `npm run demo:update` (Path A) |
+| Read the emails Bai-Tanaw sent (both paths) | Open Mailpit at <http://localhost:8025>. Mail is kept in memory, so restarting Mailpit empties it. |
+| Rebuild the Nmap image (Path B) | `npm run nmap:build` (`npm run infra:up` does it too) |
 | **Delete all data** and start fresh | `docker compose --profile app down -v` (**this erases every target, finding and account**), then `npm run demo:up` and `npm run demo:seed` |
 
 ## 7. When something goes wrong

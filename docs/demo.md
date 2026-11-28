@@ -60,7 +60,7 @@ All services should be `running`; api, postgres, redis, web and zap also report 
 
 The api and worker containers always run with `NODE_ENV=production`, whatever `.env` says: the API refuses example
 JWT secrets, the refresh cookie gets the `Secure` flag (browsers accept it on `http://localhost`), and logs are JSON.
-Every published port is bound to `127.0.0.1`: web 3000, API 4000, Postgres 5432, Redis 6379, ZAP 8090. Other machines
+Every published port is bound to `127.0.0.1`: web 3000, API 4000, Postgres 5432, Redis 6379, ZAP 8090, Mailpit 1025 (SMTP) and 8025 (web). Other machines
 on the network can't reach any of them.
 
 ### Why no HTTPS
@@ -121,6 +121,8 @@ with `SEED_ADMIN_*` from `.env`, so it only works while the admin still has that
 | Follow api and worker logs | `npm run demo:logs` |
 | Stop (keeps data) | `npm run demo:down` |
 | Rebuild after pulling changes | `npm run demo:up` |
+| Newer base images (Postgres 16, Redis 7, ZAP stable, Node 22), then rebuild | `npm run demo:update` |
+| Read the result emails | <http://localhost:8025> (Mailpit) |
 | Back up the database | `docker compose exec postgres pg_dump -U tanaw tanaw > backup.sql` |
 | Back up evidence and raw reports | `docker compose cp api:/app/storage ./storage-backup` |
 | Start over with an empty database | `docker compose --profile app down -v` (**deletes all data and evidence**), then `demo:up` and `demo:seed` |
