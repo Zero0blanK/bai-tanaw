@@ -195,8 +195,58 @@ function Track({ steps }: { steps: Step[] }) {
   );
 }
 
+interface LogLine {
+  t: string;
+  level: 'info' | 'warn' | 'error';
+  msg: string;
+  tool: string;
+  scan_id: string;
+}
+
+const timeOf = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '--:--:--' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+};
+
+/** Progress lines the worker writes while the run goes on. Follows the newest line unless the reader scrolled up. */
+function LiveLog({ lines, busy }: { lines: LogLine[]; busy: boolean }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box && follow.current) box.scrollTop = box.scrollHeight;
+  }, [lines]);
+  return (
+    <details className="mt-5 border-t border-ink-200 pt-3" open={busy || undefined}>
+      <summary className="flex cursor-pointer items-center gap-2 text-sm font-bold text-black">
+        Live log
+        {busy && <span className="h-2 w-2 animate-pulse bg-blue-700" aria-label="updating" />}
+        <span className="font-normal text-ink-500">({lines.length} lines)</span>
+      </summary>
+      <div
+        ref={boxRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+        className="mt-2 max-h-72 overflow-y-auto border border-ink-200 bg-ink-50 p-3 font-mono text-xs leading-relaxed"
+        role="log"
+        aria-live="polite"
+      >
+        {lines.length === 0 && <p className="text-ink-500">No log lines yet.</p>}
+        {lines.map((l, i) => (
+          <p key={`${l.scan_id}-${l.t}-${i}`} className={cn(l.level === 'error' ? 'text-red-700' : l.level === 'warn' ? 'text-amber-700' : 'text-ink-800')}>
+            <span className="text-ink-400">{timeOf(l.t)}</span> <span className="font-bold">[{l.tool.replace('_', ' ')}]</span> {l.msg}
+          </p>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChange }: { targetId: string; baseUrl: string; scopeRules: number; canRun: boolean; onChange: () => void }) {
   const assessment = useApi<Assessment>(`/targets/${targetId}/assessment`);
+  const log = useApi<{ batch_id: string | null; lines: LogLine[] }>(`/targets/${targetId}/assessment/logs`);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const optionsRef = useRef<HTMLFormElement>(null);
@@ -208,14 +258,20 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
 
   // Poll while anything in the run is still moving; refresh the rest of the page each time.
   const { reload } = assessment;
+  const reloadLog = log.reload;
   useEffect(() => {
-    if (!busy) return;
+    if (!busy) {
+      // One last read once the run settles, so the final lines show.
+      void reloadLog();
+      return;
+    }
     const timer = setInterval(() => {
       void reload();
+      void reloadLog();
       onChange();
-    }, 3000);
+    }, 2000);
     return () => clearInterval(timer);
-  }, [busy, reload, onChange]);
+  }, [busy, reload, reloadLog, onChange]);
 
   async function run() {
     setError(null);
@@ -274,6 +330,7 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
             </form>
           </details>
         )}
+        {a?.batch_id && <LiveLog lines={log.data?.lines ?? []} busy={busy} />}
         {(error || notice) && (
           <div className="mt-5 space-y-2">
             {error && <Alert kind="error">{error}</Alert>}

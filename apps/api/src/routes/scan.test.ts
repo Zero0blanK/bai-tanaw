@@ -4,6 +4,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const enqueue = vi.fn(async (_type: string, jobId: string) => jobId);
 vi.mock('../queues/assessment.queue.js', () => ({ enqueue, closeQueue: vi.fn() }));
+const readScanLog = vi.hoisted(() => vi.fn(async (_scanId: string): Promise<Array<{ t: string; level: 'info' | 'warn' | 'error'; msg: string }>> => []));
+vi.mock('../queues/scanLog.js', () => ({ readScanLog }));
 
 const { createApp } = await import('../app.js');
 const { prisma } = await import('../config/prisma.js');
@@ -149,6 +151,31 @@ describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
       ];
       for (const body of bad) expect((await as(request(app).post(`/api/targets/${id}/scans`)).send(body)).status, JSON.stringify(body)).toBe(400);
       expect(enqueue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /targets/:id/assessment/logs', () => {
+    it("merges the latest run's scan logs by time, labelled with their tool", async () => {
+      const id = await target();
+      expect((await as(request(app).get(`/api/targets/${id}/assessment/logs`))).body.data).toEqual({ batch_id: null, lines: [] });
+
+      const run = await as(request(app).post(`/api/targets/${id}/scans/all`)).send({});
+      const runs = run.body.data.runs as Array<{ scan: { id: string; tool: string } }>;
+      const zapId = runs.find((r) => r.scan.tool === 'ZAP')?.scan.id;
+      const httpId = runs.find((r) => r.scan.tool === 'HTTP_CHECK')?.scan.id;
+      readScanLog.mockImplementation(async (scanId: string) =>
+        scanId === zapId
+          ? [{ t: '2026-01-01T00:00:02.000Z', level: 'info', msg: 'Spider 50%' }]
+          : scanId === httpId
+            ? [{ t: '2026-01-01T00:00:01.000Z', level: 'info', msg: 'Started HTTP_CHECK' }]
+            : [],
+      );
+      const res = await as(request(app).get(`/api/targets/${id}/assessment/logs`));
+      expect(res.status).toBe(200);
+      expect(res.body.data.batch_id).toBe(run.body.data.batch_id);
+      expect(res.body.data.lines.map((l: { tool: string; msg: string }) => `${l.tool}: ${l.msg}`)).toEqual(['HTTP_CHECK: Started HTTP_CHECK', 'ZAP: Spider 50%']);
+      readScanLog.mockReset();
+      readScanLog.mockImplementation(async () => []);
     });
   });
 

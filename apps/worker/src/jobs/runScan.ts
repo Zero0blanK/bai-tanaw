@@ -9,6 +9,7 @@ import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { storage } from '../config/storage.js';
 import { createScopeGuard, ScopeBlockedError, type ScopeGuard } from '../lib/scope.js';
+import { scanLog } from '../lib/scanLog.js';
 import { createToolFindings } from '../lib/toolFindings.js';
 import { runDnsLookup } from '../tools/dns.js';
 import type { ToolOutput } from '../tools/http.js';
@@ -62,6 +63,7 @@ async function runTool(
         timeoutMs: env.TOOL_TIMEOUT_MS,
         timing: params.nmap?.timing,
         versionDetection: params.nmap?.version_detection,
+        onProgress: (msg) => void scanLog(scanId, 'info', msg),
         flags: params.nmap?.flags,
       });
       // Defence in depth: every host Nmap reports must be in scope too.
@@ -76,6 +78,7 @@ async function runTool(
         spiderMaxMinutes: Math.min(params.zap?.spider_minutes ?? env.ZAP_SPIDER_MAX_MINUTES, env.ZAP_SPIDER_MAX_MINUTES),
         maxDepth: params.zap?.max_depth,
         excludeAddons: params.zap?.exclude_addons,
+        onProgress: (msg) => void scanLog(scanId, 'info', msg),
         activeScan: env.ZAP_ACTIVE_SCAN_ENABLED && (params.zap?.active_scan ?? true),
         timeoutMs: env.TOOL_TIMEOUT_MS,
         allows: (r) => guard.allows(r),
@@ -116,6 +119,7 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
   if (scan.status === 'DONE' || scan.status === 'FAILED') return { status: 'SKIPPED' };
 
   await prisma.scan.update({ where: { id: scan.id }, data: { status: 'RUNNING', started_at: new Date() } });
+  await scanLog(scan.id, 'info', `Started ${scan.tool} on ${scan.target.base_url}`);
   const params = (scan.params ?? {}) as ScanParams;
   const guard = createScopeGuard(scan.target, scan.started_by, scan.id);
 
@@ -124,6 +128,7 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
     if (!requests) throw new Error(`Scan ${scan.id} has invalid params for ${scan.tool}`);
     await guard.assertWithinTestWindow();
     await guard.assertAll(requests);
+    await scanLog(scan.id, 'info', 'Scope and test window checked');
 
     const output = await runTool(scan.tool, params, scan.id, guard, deps, scan.target);
     const rawKey = output.raw ? await storage.put(storageKeys.scanRaw(scan.target.id, scan.id, output.raw.ext), output.raw.content) : null;
@@ -151,6 +156,8 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
       return created;
     });
     logger.info('Scan finished', { scan_id: scan.id, tool: scan.tool, results: output.results.length, findings: findings.created });
+    const known = findings.duplicates ? `, ${findings.duplicates} already recorded` : '';
+    await scanLog(scan.id, 'info', `Finished: ${output.results.length} results, ${findings.created} new findings${known}`);
     return {
       status: 'DONE',
       results: output.results.length,
@@ -163,6 +170,7 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
     const message = (error instanceof ScopeBlockedError ? error.message : (error as Error).message ?? String(error)).slice(0, 1000);
     await prisma.scan.update({ where: { id: scan.id }, data: { status: 'FAILED', error: message, finished_at: new Date() } });
     logger.warn('Scan failed', { scan_id: scan.id, tool: scan.tool, error: message });
+    await scanLog(scan.id, 'error', `Failed: ${message}`);
     return { status: 'FAILED', error: message };
   }
 }

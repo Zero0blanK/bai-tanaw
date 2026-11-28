@@ -9,6 +9,7 @@ import { prisma } from './config/prisma.js';
 import { createRedisConnection } from './config/redis.js';
 import { processJob } from './jobs/processJob.js';
 import { closeAssessmentEmail } from './lib/assessmentEmail.js';
+import { closeScanLog } from './lib/scanLog.js';
 import { closeQueue } from './lib/queue.js';
 
 const connection = createRedisConnection();
@@ -49,6 +50,7 @@ async function shutdown(signal: string): Promise<void> {
   await worker.close();
   await closeQueue();
   await closeAssessmentEmail();
+  await closeScanLog();
   await connection.quit();
   await prisma.$disconnect();
   process.exit(0);

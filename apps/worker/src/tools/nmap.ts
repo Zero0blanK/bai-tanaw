@@ -66,10 +66,11 @@ export function dockerNmapCommand(image: string, args: string[], timeoutMs: numb
 export async function runNmap(
   host: string,
   ports: string,
-  options: { bin: string; timeoutMs: number; dockerImage?: string | undefined; exec?: ExecFileFn } & NmapRunOptions,
+  options: { bin: string; timeoutMs: number; dockerImage?: string | undefined; exec?: ExecFileFn; onProgress?: ((msg: string) => void) | undefined } & NmapRunOptions,
 ): Promise<ToolOutput<ScanResultInput> & { hosts: Array<{ host: string; port?: number | undefined }> }> {
   const nmapArgs = buildNmapArgs(host, ports, options);
   const { file, args } = options.dockerImage ? dockerNmapCommand(options.dockerImage, nmapArgs, options.timeoutMs) : { file: options.bin, args: nmapArgs };
+  options.onProgress?.(`Running nmap ${nmapArgs.join(' ')}${options.dockerImage ? ` (in Docker: ${options.dockerImage})` : ''}`);
   const { stdout } = await (options.exec ?? defaultExec)(file, args, {
     timeout: options.timeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,

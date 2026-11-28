@@ -16,6 +16,7 @@ import {
   type RunnableTool,
   type ScanParams,
   type StartScanInput,
+  SCAN_LOG_MAX_LINES,
 } from '@tanaw/shared';
 import { parseNmapXml, parseZapJson, storageKeys } from '@tanaw/shared/node';
 import { env } from '../config/env.js';
@@ -28,6 +29,7 @@ import { withTransaction } from '../repositories/transaction.js';
 import { AuthorizationError, BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
 import { aiService } from './ai.service.js';
 import { auditService, type Actor } from './audit.service.js';
+import { readScanLog } from '../queues/scanLog.js';
 import { jobService } from './job.service.js';
 import { SCOPE_MESSAGES, scopeService } from './scope.service.js';
 import { TARGET_MESSAGES } from './target.service.js';
@@ -285,6 +287,19 @@ export const scanService = {
       ai: jobs.map((j) => ({ id: j.id, scan_id: j.ref_id, status: j.status, failed_reason: j.failed_reason, result: j.result })),
       findings,
     };
+  },
+
+  /** Live log of the latest assessment run: every scan's progress lines, merged by time, newest last. */
+  async assessmentLog(targetId: string) {
+    await loadTarget(targetId);
+    const scans = await scanRepository.listForTarget(targetId);
+    const batchOf = (s: (typeof scans)[number]) => (s.params as ScanParams | null)?.batch_id ?? null;
+    const latest = scans.find((s) => batchOf(s));
+    const batchId = latest ? batchOf(latest) : null;
+    const batch = batchId ? scans.filter((s) => batchOf(s) === batchId) : [];
+    const perScan = await Promise.all(batch.map(async (s) => (await readScanLog(s.id)).map((e) => ({ ...e, tool: s.tool, scan_id: s.id }))));
+    const lines = perScan.flat().sort((a, b) => a.t.localeCompare(b.t));
+    return { batch_id: batchId, lines: lines.slice(-SCAN_LOG_MAX_LINES) };
   },
 
   async listForTarget(targetId: string) {

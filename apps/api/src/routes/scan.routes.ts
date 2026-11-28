@@ -14,6 +14,7 @@ export function createTargetScanRouter(): Router {
   router.post('/:id/scans/all', assessor, validate({ params: IdParams, body: RunAllScansBody }), scanController.startAll);
   router.post('/:id/scans', assessor, validate({ params: IdParams, body: StartScanBody }), scanController.start);
   router.get('/:id/assessment', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.latestAssessment);
+  router.get('/:id/assessment/logs', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.assessmentLog);
   router.get('/:id/scans', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.listForTarget);
   router.post('/:id/imports/nmap', assessor, validate({ params: IdParams }), singleFile(), scanController.importNmap);
   router.post('/:id/imports/zap', assessor, validate({ params: IdParams }), singleFile(), scanController.importZap);

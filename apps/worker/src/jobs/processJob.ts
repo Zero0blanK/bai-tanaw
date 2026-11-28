@@ -6,6 +6,7 @@ import type { AskJson } from '../ai/provider.js';
 import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { notifyAssessmentDone } from '../lib/assessmentEmail.js';
+import { scanLog } from '../lib/scanLog.js';
 import { queueAutoInterpret } from '../lib/autoInterpret.js';
 import { runInterpret } from './interpret.js';
 import { runRemediate } from './remediate.js';
@@ -81,6 +82,7 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
       }
       case 'INTERPRET':
       case 'REMEDIATE': {
+        if (job.type === 'INTERPRET') await scanLog(job.ref_id, 'info', 'AI is reading the results');
         const result =
           job.type === 'INTERPRET'
             ? await runInterpret(job.ref_id, job.created_by, ctx.askJson)
@@ -89,6 +91,10 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
           where: { id: job.id },
           data: { status: 'COMPLETED', failed_reason: null, result: result as unknown as Prisma.InputJsonValue, finished_at: new Date() },
         });
+        if (job.type === 'INTERPRET') {
+          const created = (result as { findings_created?: unknown }).findings_created;
+          await scanLog(job.ref_id, 'info', `AI finished: ${typeof created === 'number' ? created : 0} new findings`);
+        }
         return { status: 'COMPLETED' };
       }
     }
@@ -101,6 +107,9 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
       data: { status: final ? 'FAILED' : 'WAITING', failed_reason: message, ...(final ? { finished_at: new Date() } : {}) },
     });
     logger.error('Job errored', { job_id: job.id, type: job.type, attempt: ctx.attempt, final, error: message });
+    if (job.type === 'INTERPRET') {
+      await scanLog(job.ref_id, final ? 'error' : 'warn', final ? `AI failed: ${message}` : `AI attempt ${ctx.attempt} failed, retrying: ${message}`);
+    }
     // Throwing makes BullMQ retry; a non-retryable error is recorded and the job ends here.
     if (retryable && !final) throw error;
     return { status: 'FAILED' };

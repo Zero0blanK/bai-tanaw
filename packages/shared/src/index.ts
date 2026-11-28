@@ -8,3 +8,4 @@ export type * from './types/api.js';
 export * from './findingRules.js';
 export * from './nmapFlags.js';
 export * from './zapRuleAddons.js';
+export * from './scanLog.js';

@@ -24,6 +24,8 @@ export interface ZapOptions {
   allows: (request: { url: string }) => Promise<boolean>;
   fetchImpl?: typeof fetch;
   pollMs?: number;
+  /** Receives short progress lines for the live log. */
+  onProgress?: ((msg: string) => void) | undefined;
 }
 
 type Params = Record<string, string | number | boolean>;
@@ -70,6 +72,32 @@ async function waitFor(check: () => Promise<boolean>, deadline: number, pollMs: 
     if (Date.now() > deadline) throw new Error(`ZAP ${what} did not finish in time`);
     await sleep(pollMs);
   }
+}
+
+/** Polls the spider or active scan status until 100%, reporting every step of 10 points or more. */
+async function waitForPercent(
+  zap: ZapClient,
+  component: 'spider' | 'ascan',
+  scanId: string,
+  deadline: number,
+  pollMs: number,
+  onProgress: ZapOptions['onProgress'],
+): Promise<void> {
+  const label = component === 'spider' ? 'Spider' : 'Active scan';
+  let reported = 0;
+  await waitFor(
+    async () => {
+      const pct = Number((await zap.json<{ status: string }>(component, 'view', 'status', { scanId })).status);
+      if (Number.isFinite(pct) && pct >= reported + 10) {
+        reported = pct - (pct % 10);
+        onProgress?.(`${label} ${pct}%`);
+      }
+      return pct === 100;
+    },
+    deadline,
+    pollMs,
+    component === 'spider' ? 'spider' : 'active scan',
+  );
 }
 
 /** Keeps alerts whose instances are in scope; drops out-of-scope instances and alerts left with none. */
@@ -120,6 +148,9 @@ export function runZap(url: string, contextName: string, options: ZapOptions): P
           switchedOff.ascan = await rulesToSwitchOff(zap, 'ascan', excluded);
           if (switchedOff.ascan.length > 0) await zap.json('ascan', 'action', 'disableScanners', { ids: switchedOff.ascan.join(',') });
         }
+        options.onProgress?.(
+          `Excluded add-ons: ${[...excluded].join(', ')} (${switchedOff.pscan.length + switchedOff.ascan.length} rules switched off for this scan)`,
+        );
       }
       return await scanOnce(zap, url, contextName, options, pollMs, deadline);
     } finally {
@@ -149,12 +180,8 @@ async function scanOnce(zap: ZapClient, url: string, contextName: string, option
     recurse: true,
     subtreeOnly: true,
   });
-  await waitFor(
-    async () => (await zap.json<{ status: string }>('spider', 'view', 'status', { scanId: spiderId })).status === '100',
-    deadline,
-    pollMs,
-    'spider',
-  );
+  options.onProgress?.(`Spider started (up to ${options.spiderMaxMinutes} min)`);
+  await waitForPercent(zap, 'spider', spiderId, deadline, pollMs, options.onProgress);
 
   if (options.activeScan) {
     const { scan: ascanId } = await zap.json<{ scan: string }>('ascan', 'action', 'scan', {
@@ -163,16 +190,18 @@ async function scanOnce(zap: ZapClient, url: string, contextName: string, option
       recurse: true,
       inScopeOnly: true,
     });
-    await waitFor(
-      async () => (await zap.json<{ status: string }>('ascan', 'view', 'status', { scanId: ascanId })).status === '100',
-      deadline,
-      pollMs,
-      'active scan',
-    );
+    options.onProgress?.('Active scan started');
+    await waitForPercent(zap, 'ascan', ascanId, deadline, pollMs, options.onProgress);
   }
 
+  let lastLeft = -1;
   await waitFor(
-    async () => Number((await zap.json<{ recordsToScan: string }>('pscan', 'view', 'recordsToScan')).recordsToScan) === 0,
+    async () => {
+      const left = Number((await zap.json<{ recordsToScan: string }>('pscan', 'view', 'recordsToScan')).recordsToScan);
+      if (left > 0 && left !== lastLeft) options.onProgress?.(`Passive scan: ${left} responses left`);
+      lastLeft = left;
+      return left === 0;
+    },
     deadline,
     pollMs,
     'passive scan',
@@ -182,5 +211,6 @@ async function scanOnce(zap: ZapClient, url: string, contextName: string, option
   await zap.json('context', 'action', 'removeContext', { contextName }).catch(() => undefined);
 
   const parsed = parseZapJson(report);
+  options.onProgress?.(`ZAP reported ${parsed.results.length} alert types`);
   return { results: await filterInScope(parsed.results, options.allows), raw: { ext: 'json', content: redact(report) } };
 }

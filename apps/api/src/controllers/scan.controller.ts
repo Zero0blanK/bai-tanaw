@@ -32,6 +32,11 @@ export const scanController = {
     ok(res, await scanService.latestAssessment(id));
   },
 
+  async assessmentLog(req: Request, res: Response) {
+    const { id } = IdParams.parse(req.params);
+    ok(res, await scanService.assessmentLog(id));
+  },
+
   async listForTarget(req: Request, res: Response) {
     const { id } = IdParams.parse(req.params);
     ok(res, await scanService.listForTarget(id));
