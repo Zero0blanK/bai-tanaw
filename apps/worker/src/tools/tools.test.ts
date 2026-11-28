@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeFetch, startServer } from '../test/helpers.js';
 import { runDnsLookup, type DnsResolver } from './dns.js';
 import { CORS_PROBE_ORIGIN, runHttpCheck } from './httpCheck.js';
-import { buildNmapArgs, dockerNmapCommand, runNmap } from './nmap.js';
+import { buildNmapArgs, dockerNmapCommand, nmapProgressReader, runNmap } from './nmap.js';
 import { discoverOpenApi, runOpenApiImport } from './openapi.js';
 import { runZap } from './zap.js';
 
@@ -170,6 +170,16 @@ describe('Nmap', () => {
     });
     expect(() => dockerNmapCommand('--privileged', [], 1000)).toThrow(/image/);
     expect(() => dockerNmapCommand('img;rm', [], 1000)).toThrow(/image/);
+  });
+
+  it('reads Nmap progress from the XML stream, even when a tag is split across chunks', () => {
+    const lines: string[] = [];
+    const read = nmapProgressReader((m) => lines.push(m));
+    read('<nmaprun><taskbegin task="Connect Scan" time="1"/><taskprog');
+    read('ress task="Connect Scan" time="2" percent="42.50" remaining="7" etc="9"/>');
+    read('<taskend task="Connect Scan" time="3" extrainfo="2 total ports"/><port protocol="tcp" portid="80"><state state="open" reason="syn-ack"/>');
+    read('<port protocol="tcp" portid="443"><state state="closed"/>');
+    expect(lines).toEqual(['Nmap: Connect Scan started', 'Nmap: Connect Scan 42.50%, about 7 s left', 'Nmap: Connect Scan done (2 total ports)', 'Found open port 80/tcp']);
   });
 
   it('refuses unsafe hosts and ports before anything runs', () => {

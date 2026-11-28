@@ -8,7 +8,7 @@ import type { ScanResultInput } from '@tanaw/shared';
 import { parseZapJson, redact } from '@tanaw/shared/node';
 import { ZAP_MAX_DEPTH, ZAP_RULE_ADDONS } from '@tanaw/shared';
 import { logger } from '../config/logger.js';
-import type { ToolOutput } from './http.js';
+import type { Progress, ToolOutput } from './http.js';
 
 export interface ZapOptions {
   apiUrl: string;
@@ -25,7 +25,7 @@ export interface ZapOptions {
   fetchImpl?: typeof fetch;
   pollMs?: number;
   /** Receives short progress lines for the live log. */
-  onProgress?: ((msg: string) => void) | undefined;
+  onProgress?: Progress;
 }
 
 type Params = Record<string, string | number | boolean>;
@@ -93,20 +93,74 @@ async function waitFor(check: () => Promise<boolean>, deadline: number, pollMs: 
   }
 }
 
-/** Polls the spider or active scan status until 100%, reporting every step of 10 points or more. */
+const MAX_URLS_PER_TICK = 10;
+
+/** Reports URLs the spider found since the last call. */
+function spiderUrlReporter(zap: ZapClient, scanId: string, onProgress: Progress) {
+  let seen = 0;
+  return async () => {
+    const { results = [] } = await zap.json<{ results?: unknown[] }>('spider', 'view', 'results', { scanId });
+    const urls = results.filter((u): u is string => typeof u === 'string');
+    const fresh = urls.slice(seen);
+    seen = urls.length;
+    for (const u of fresh.slice(0, MAX_URLS_PER_TICK)) onProgress?.(`Spider found ${u.slice(0, 200)}`);
+    if (fresh.length > MAX_URLS_PER_TICK) onProgress?.(`Spider found ${fresh.length - MAX_URLS_PER_TICK} more URLs (${urls.length} so far)`);
+  };
+}
+
+/** Reports active scan rules as they start and finish. ZAP lists them as Plugin: [name, id, quality, status, …]. */
+function ascanRuleReporter(zap: ZapClient, scanId: string, onProgress: Progress) {
+  const last = new Map<string, string>();
+  const collect = (node: unknown, out: Array<[string, string]>) => {
+    if (Array.isArray(node)) node.forEach((n) => collect(n, out));
+    else if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) {
+        if (k === 'Plugin' && Array.isArray(v) && typeof v[0] === 'string' && typeof v[3] === 'string') out.push([v[0], v[3]]);
+        else collect(v, out);
+      }
+    }
+  };
+  return async () => {
+    const progress = await zap.json<{ scanProgress?: unknown }>('ascan', 'view', 'scanProgress', { scanId });
+    const rules: Array<[string, string]> = [];
+    collect(progress.scanProgress, rules);
+    for (const [name, status] of rules) {
+      if (last.get(name) === status || status === 'Pending') continue;
+      last.set(name, status);
+      onProgress?.(`Active rule "${name.slice(0, 100)}": ${status}`);
+    }
+  };
+}
+
+/** Reports the alert count for the target whenever it grows. */
+function alertCountReporter(zap: ZapClient, url: string, onProgress: Progress) {
+  let last = 0;
+  return async () => {
+    const n = Number((await zap.json<{ numberOfAlerts?: string }>('core', 'view', 'numberOfAlerts', { baseurl: url })).numberOfAlerts);
+    if (Number.isFinite(n) && n > last) {
+      onProgress?.(`Alerts so far: ${n}`);
+      last = n;
+    }
+  };
+}
+
+/** Polls the spider or active scan status until 100%, reporting each 10-point step and the extra details. */
 async function waitForPercent(
   zap: ZapClient,
   component: 'spider' | 'ascan',
   scanId: string,
   deadline: number,
   pollMs: number,
-  onProgress: ZapOptions['onProgress'],
+  onProgress: Progress,
+  details: Array<() => Promise<void>> = [],
 ): Promise<void> {
   const label = component === 'spider' ? 'Spider' : 'Active scan';
   let reported = 0;
   await waitFor(
     async () => {
       const pct = Number((await zap.json<{ status: string }>(component, 'view', 'status', { scanId })).status);
+      // Details are nice to have: a failing detail view must not fail the scan.
+      if (onProgress) for (const detail of details) await detail().catch(() => undefined);
       if (Number.isFinite(pct) && pct >= reported + 10) {
         reported = pct - (pct % 10);
         onProgress?.(`${label} ${pct}%`);
@@ -200,7 +254,8 @@ async function scanOnce(zap: ZapClient, url: string, contextName: string, option
     subtreeOnly: true,
   });
   options.onProgress?.(`Spider started (up to ${options.spiderMaxMinutes} min)`);
-  await waitForPercent(zap, 'spider', spiderId, deadline, pollMs, options.onProgress);
+  const alerts = alertCountReporter(zap, url, options.onProgress);
+  await waitForPercent(zap, 'spider', spiderId, deadline, pollMs, options.onProgress, [spiderUrlReporter(zap, spiderId, options.onProgress), alerts]);
 
   if (options.activeScan) {
     const { scan: ascanId } = await zap.json<{ scan: string }>('ascan', 'action', 'scan', {
@@ -210,7 +265,7 @@ async function scanOnce(zap: ZapClient, url: string, contextName: string, option
       inScopeOnly: true,
     });
     options.onProgress?.('Active scan started');
-    await waitForPercent(zap, 'ascan', ascanId, deadline, pollMs, options.onProgress);
+    await waitForPercent(zap, 'ascan', ascanId, deadline, pollMs, options.onProgress, [ascanRuleReporter(zap, ascanId, options.onProgress), alerts]);
   }
 
   let lastLeft = -1;
@@ -218,6 +273,7 @@ async function scanOnce(zap: ZapClient, url: string, contextName: string, option
     async () => {
       const left = Number((await zap.json<{ recordsToScan: string }>('pscan', 'view', 'recordsToScan')).recordsToScan);
       if (left > 0 && left !== lastLeft) options.onProgress?.(`Passive scan: ${left} responses left`);
+      if (options.onProgress) await alerts().catch(() => undefined);
       lastLeft = left;
       return left === 0;
     },

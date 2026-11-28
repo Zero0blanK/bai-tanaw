@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process';
 import { isSafeNmapHost, isSafeNmapPorts, NMAP_TIMINGS, parseNmapFlags, type ScanResultInput } from '@tanaw/shared';
 import { parseNmapXml } from '@tanaw/shared/node';
-import type { ToolOutput } from './http.js';
+import type { Progress, ToolOutput } from './http.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
@@ -34,12 +34,13 @@ export function buildNmapArgs(host: string, ports: string, options: NmapRunOptio
 export type ExecFileFn = (
   file: string,
   args: string[],
-  options: { timeout: number; maxBuffer: number; windowsHide: boolean },
+  options: { timeout: number; maxBuffer: number; windowsHide: boolean; onStdout?: ((chunk: string) => void) | undefined },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const defaultExec: ExecFileFn = (file, args, options) =>
   new Promise((resolve, reject) => {
-    execFile(file, args, { ...options, encoding: 'utf8' }, (error, stdout, stderr) => {
+    const { onStdout, ...execOptions } = options;
+    const child = execFile(file, args, { ...execOptions, encoding: 'utf8' }, (error, stdout, stderr) => {
       if (error) {
         const reason = error.killed ? `Nmap timed out after ${options.timeout} ms` : `Nmap failed: ${stderr.trim() || error.message}`;
         reject(new Error(reason.slice(0, 500)));
@@ -47,7 +48,38 @@ const defaultExec: ExecFileFn = (file, args, options) =>
       }
       resolve({ stdout, stderr });
     });
+    if (onStdout) child.stdout?.on('data', (chunk: string | Buffer) => onStdout(String(chunk)));
   });
+
+/**
+ * Reads Nmap's live progress out of its XML stream (--stats-every adds taskbegin/taskprogress/taskend elements) and
+ * reports each one once. Tags can arrive split across chunks, so it keeps the unread tail.
+ */
+export function nmapProgressReader(onProgress: (msg: string) => void): (chunk: string) => void {
+  let buffer = '';
+  const attr = (tag: string, name: string) => new RegExp(`${name}="([^"]*)"`).exec(tag)?.[1];
+  return (chunk) => {
+    buffer += chunk;
+    const re = /<(taskbegin|taskprogress|taskend)\b[^>]*\/>|<port protocol="(\w+)" portid="(\d+)"><state state="(\w+)"/g;
+    let last = 0;
+    for (const m of buffer.matchAll(re)) {
+      last = (m.index ?? 0) + m[0].length;
+      if (m[2]) {
+        if (m[4] === 'open') onProgress(`Found open port ${m[3]}/${m[2]}`);
+        continue;
+      }
+      const task = attr(m[0], 'task') ?? 'scan';
+      if (m[1] === 'taskbegin') onProgress(`Nmap: ${task} started`);
+      else if (m[1] === 'taskend') onProgress(`Nmap: ${task} done${attr(m[0], 'extrainfo') ? ` (${attr(m[0], 'extrainfo')})` : ''}`);
+      else {
+        const remaining = attr(m[0], 'remaining');
+        onProgress(`Nmap: ${task} ${attr(m[0], 'percent') ?? '?'}%${remaining ? `, about ${remaining} s left` : ''}`);
+      }
+    }
+    // Keep only what hasn't been read yet, bounded so a huge output can't grow the buffer forever.
+    buffer = buffer.slice(last).slice(-4000);
+  };
+}
 
 /**
  * Wraps the Nmap arguments in `docker run`. Killing the docker client on timeout does not stop the container, so
@@ -66,15 +98,17 @@ export function dockerNmapCommand(image: string, args: string[], timeoutMs: numb
 export async function runNmap(
   host: string,
   ports: string,
-  options: { bin: string; timeoutMs: number; dockerImage?: string | undefined; exec?: ExecFileFn; onProgress?: ((msg: string) => void) | undefined } & NmapRunOptions,
+  options: { bin: string; timeoutMs: number; dockerImage?: string | undefined; exec?: ExecFileFn; onProgress?: Progress } & NmapRunOptions,
 ): Promise<ToolOutput<ScanResultInput> & { hosts: Array<{ host: string; port?: number | undefined }> }> {
-  const nmapArgs = buildNmapArgs(host, ports, options);
+  // --stats-every makes Nmap write progress into its XML every 5 s, which the live log reads as it streams.
+  const nmapArgs = [...(options.onProgress ? ['--stats-every', '5s'] : []), ...buildNmapArgs(host, ports, options)];
   const { file, args } = options.dockerImage ? dockerNmapCommand(options.dockerImage, nmapArgs, options.timeoutMs) : { file: options.bin, args: nmapArgs };
   options.onProgress?.(`Running nmap ${nmapArgs.join(' ')}${options.dockerImage ? ` (in Docker: ${options.dockerImage})` : ''}`);
   const { stdout } = await (options.exec ?? defaultExec)(file, args, {
     timeout: options.timeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
     windowsHide: true,
+    onStdout: options.onProgress ? nmapProgressReader(options.onProgress) : undefined,
   });
   const report = parseNmapXml(stdout);
   return { results: report.results, hosts: report.hosts, raw: { ext: 'xml', content: stdout } };

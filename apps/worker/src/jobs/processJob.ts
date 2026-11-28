@@ -8,6 +8,7 @@ import { prisma } from '../config/prisma.js';
 import { notifyAssessmentDone } from '../lib/assessmentEmail.js';
 import { scanLog } from '../lib/scanLog.js';
 import { queueAutoInterpret } from '../lib/autoInterpret.js';
+import { loadProviderConfig } from '../ai/provider.js';
 import { runInterpret } from './interpret.js';
 import { runRemediate } from './remediate.js';
 import { runScan, type ToolDeps } from './runScan.js';
@@ -82,7 +83,10 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
       }
       case 'INTERPRET':
       case 'REMEDIATE': {
-        if (job.type === 'INTERPRET') await scanLog(job.ref_id, 'info', 'AI is reading the results');
+        if (job.type === 'INTERPRET') {
+          const cfg = await loadProviderConfig().catch(() => null);
+          await scanLog(job.ref_id, 'info', `AI is reading the results${cfg ? ` (${cfg.provider}, model ${cfg.model}, attempt ${ctx.attempt} of ${ctx.maxAttempts})` : ''}`);
+        }
         const result =
           job.type === 'INTERPRET'
             ? await runInterpret(job.ref_id, job.created_by, ctx.askJson)
@@ -92,8 +96,13 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
           data: { status: 'COMPLETED', failed_reason: null, result: result as unknown as Prisma.InputJsonValue, finished_at: new Date() },
         });
         if (job.type === 'INTERPRET') {
-          const created = (result as { findings_created?: unknown }).findings_created;
-          await scanLog(job.ref_id, 'info', `AI finished: ${typeof created === 'number' ? created : 0} new findings`);
+          const r = result as { findings_created?: unknown; skipped_duplicates?: unknown; ignored_refs?: unknown };
+          const num = (v: unknown) => (typeof v === 'number' ? v : Array.isArray(v) ? v.length : 0);
+          await scanLog(
+            job.ref_id,
+            'info',
+            `AI finished: ${num(r.findings_created)} new findings, ${num(r.skipped_duplicates)} already recorded, ${num(r.ignored_refs)} references it couldn't match`,
+          );
         }
         return { status: 'COMPLETED' };
       }

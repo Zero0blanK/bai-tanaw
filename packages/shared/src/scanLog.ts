@@ -7,6 +7,8 @@ export const SCAN_LOG_LEVELS = ['info', 'warn', 'error'] as const;
 export type ScanLogLevel = (typeof SCAN_LOG_LEVELS)[number];
 
 export interface ScanLogEntry {
+  /** Per-scan line number, 1, 2, 3…: lets the live stream send only lines it hasn't sent yet. */
+  n: number;
   /** ISO time the worker wrote the line. */
   t: string;
   level: ScanLogLevel;
@@ -14,13 +16,16 @@ export interface ScanLogEntry {
 }
 
 export const scanLogKey = (scanId: string) => `tanaw:scan-log:${scanId}`;
+export const scanLogSeqKey = (scanId: string) => `tanaw:scan-log-seq:${scanId}`;
 
 /** Parses one stored line; anything malformed is dropped rather than shown. */
 export function parseScanLogEntry(raw: string): ScanLogEntry | null {
   try {
     const v = JSON.parse(raw) as Partial<ScanLogEntry>;
     if (typeof v.t !== 'string' || typeof v.msg !== 'string' || !(SCAN_LOG_LEVELS as readonly string[]).includes(String(v.level))) return null;
-    return { t: v.t, level: v.level as ScanLogLevel, msg: v.msg.slice(0, 500) };
+    // Lines written before numbering existed get 0 and are only shown in the first batch.
+    const n = typeof v.n === 'number' && Number.isInteger(v.n) && v.n > 0 ? v.n : 0;
+    return { n, t: v.t, level: v.level as ScanLogLevel, msg: v.msg.slice(0, 500) };
   } catch {
     return null;
   }

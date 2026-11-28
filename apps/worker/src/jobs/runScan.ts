@@ -9,6 +9,7 @@ import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { storage } from '../config/storage.js';
 import { createScopeGuard, ScopeBlockedError, type ScopeGuard } from '../lib/scope.js';
+import { summarizeResult } from '../lib/resultSummary.js';
 import { scanLog } from '../lib/scanLog.js';
 import { createToolFindings } from '../lib/toolFindings.js';
 import { runDnsLookup } from '../tools/dns.js';
@@ -44,17 +45,20 @@ async function runTool(
   deps: ToolDeps,
   target: { base_url: string; scope_rules: Array<{ asset_type: string; value: string; in_scope: boolean }> },
 ): Promise<ToolOutput<ScanResultInput>> {
+  const onProgress = (msg: string) => void scanLog(scanId, 'info', msg);
   switch (tool) {
     case 'HTTP_CHECK':
-      return deps.httpCheck(params.url as string, { allows: (r) => guard.allows(r) });
+      return deps.httpCheck(params.url as string, { allows: (r) => guard.allows(r), onProgress });
     case 'DNS':
-      return deps.dns(params.host as string);
+      return deps.dns(params.host as string, undefined, onProgress);
     case 'OPENAPI':
       if (params.discover) {
         // The default URL first, then the usual spec paths on every in-scope host.
         const candidates = [...new Set([params.url as string, ...openApiCandidates(target.base_url, target.scope_rules)])];
-        return deps.openapiDiscover(candidates, { allows: (r) => guard.allows(r) });
+        onProgress(`Looking for an OpenAPI spec at ${candidates.length} URLs`);
+        return deps.openapiDiscover(candidates, { allows: (r) => guard.allows(r), onProgress });
       }
+      onProgress(`Fetching the OpenAPI spec at ${params.url as string}`);
       return deps.openapi(params.url as string);
     case 'NMAP': {
       const out = await deps.nmap(params.host as string, params.ports as string, {
@@ -63,7 +67,7 @@ async function runTool(
         timeoutMs: env.TOOL_TIMEOUT_MS,
         timing: params.nmap?.timing,
         versionDetection: params.nmap?.version_detection,
-        onProgress: (msg) => void scanLog(scanId, 'info', msg),
+        onProgress,
         flags: params.nmap?.flags,
       });
       // Defence in depth: every host Nmap reports must be in scope too.
@@ -78,7 +82,7 @@ async function runTool(
         spiderMaxMinutes: Math.min(params.zap?.spider_minutes ?? env.ZAP_SPIDER_MAX_MINUTES, env.ZAP_SPIDER_MAX_MINUTES),
         maxDepth: params.zap?.max_depth,
         excludeAddons: params.zap?.exclude_addons,
-        onProgress: (msg) => void scanLog(scanId, 'info', msg),
+        onProgress,
         activeScan: env.ZAP_ACTIVE_SCAN_ENABLED && (params.zap?.active_scan ?? true),
         timeoutMs: env.TOOL_TIMEOUT_MS,
         allows: (r) => guard.allows(r),
@@ -98,6 +102,22 @@ export interface ScanOutcome {
   error?: string;
   /** What the automatic AI interpretation needs to know about the scan. */
   scan?: { id: string; tool: string; target_id: string; actor_id: string | null };
+}
+
+const MAX_RESULT_LINES = 80;
+const MAX_FINDING_LINES = 40;
+
+/** One line per result, then one per new finding with its suggested severity. Capped, with a count of the rest. */
+async function logResultsAndFindings(scanId: string, results: ScanResultInput[], findingIds: string[]): Promise<void> {
+  for (const r of results.slice(0, MAX_RESULT_LINES)) await scanLog(scanId, 'info', summarizeResult(r));
+  if (results.length > MAX_RESULT_LINES) await scanLog(scanId, 'info', `… and ${results.length - MAX_RESULT_LINES} more results`);
+  if (findingIds.length === 0) return;
+  const rows = await prisma.finding.findMany({
+    where: { id: { in: findingIds.slice(0, MAX_FINDING_LINES) } },
+    select: { title: true, ai_severity: true, affected_asset: true },
+  });
+  for (const f of rows) await scanLog(scanId, 'info', `New finding [${f.ai_severity ?? 'unrated'}] ${f.title} on ${f.affected_asset.slice(0, 120)}`);
+  if (findingIds.length > MAX_FINDING_LINES) await scanLog(scanId, 'info', `… and ${findingIds.length - MAX_FINDING_LINES} more new findings`);
 }
 
 export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Promise<ScanOutcome> {
@@ -156,6 +176,7 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
       return created;
     });
     logger.info('Scan finished', { scan_id: scan.id, tool: scan.tool, results: output.results.length, findings: findings.created });
+    await logResultsAndFindings(scan.id, output.results, findings.finding_ids);
     const known = findings.duplicates ? `, ${findings.duplicates} already recorded` : '';
     await scanLog(scan.id, 'info', `Finished: ${output.results.length} results, ${findings.created} new findings${known}`);
     return {

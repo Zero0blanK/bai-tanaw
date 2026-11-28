@@ -3,7 +3,7 @@
 
 import type { ScanResultInput } from '@tanaw/shared';
 import { truncate } from '@tanaw/shared/node';
-import { toolFetch, type ToolOutput } from './http.js';
+import { toolFetch, type ToolOutput, type Progress } from './http.js';
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 const MAX_ENDPOINTS = 500;
@@ -57,20 +57,26 @@ export async function runOpenApiImport(specUrl: string, fetchImpl: typeof fetch 
  */
 export async function discoverOpenApi(
   candidates: string[],
-  options: { allows: (request: { url: string }) => Promise<boolean>; fetchImpl?: typeof fetch },
+  options: { allows: (request: { url: string }) => Promise<boolean>; fetchImpl?: typeof fetch; onProgress?: Progress },
 ): Promise<ToolOutput<ScanResultInput>> {
   const tried: string[] = [];
   for (const url of candidates) {
     if (!(await options.allows({ url }))) {
       tried.push(`${url} (out of scope)`);
+      options.onProgress?.(`Skipped ${url}: out of scope`);
       continue;
     }
+    options.onProgress?.(`Trying ${url}`);
     try {
       const { spec, text } = await fetchSpec(url, options.fetchImpl ?? fetch);
-      return { ...endpointsFrom(spec, text), params: { found_url: url } };
+      const out = endpointsFrom(spec, text);
+      options.onProgress?.(`Found an OpenAPI spec at ${url}: ${out.results.length} endpoints`);
+      return { ...out, params: { found_url: url } };
     } catch (error) {
       if (!(error instanceof NotASpec) && (error as Error).message.includes('5 MB')) throw error;
-      tried.push(`${url} (${error instanceof NotASpec ? error.message : (error as Error).name})`);
+      const why = error instanceof NotASpec ? error.message : (error as Error).name;
+      tried.push(`${url} (${why})`);
+      options.onProgress?.(`Not a spec: ${url} (${why})`);
     }
   }
   const list = tried.slice(0, 8).join('; ');

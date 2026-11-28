@@ -3,7 +3,7 @@
 
 import type { ScanResultInput } from '@tanaw/shared';
 import { truncate } from '@tanaw/shared/node';
-import { toolFetch, type ToolOutput } from './http.js';
+import { toolFetch, type ToolOutput, type Progress } from './http.js';
 
 export const SECURITY_HEADERS = [
   'content-security-policy',
@@ -44,6 +44,16 @@ export interface HttpCheckOptions {
   /** Called before the optional plain-HTTP probe; returning false skips it. */
   allows: (request: { url: string }) => Promise<boolean>;
   fetchImpl?: typeof fetch;
+  onProgress?: Progress;
+}
+
+/** toolFetch plus a live log line with status and time taken. */
+async function timedFetch(label: string, url: string, init: RequestInit, fetchImpl: typeof fetch, onProgress: Progress): Promise<Response> {
+  const started = Date.now();
+  onProgress?.(`${label}: ${init.method ?? 'GET'} ${url}`);
+  const res = await toolFetch(url, init, fetchImpl);
+  onProgress?.(`${label}: HTTP ${res.status} in ${Date.now() - started} ms`);
+  return res;
 }
 
 export async function runHttpCheck(url: string, options: HttpCheckOptions): Promise<ToolOutput<ScanResultInput>> {
@@ -51,7 +61,7 @@ export async function runHttpCheck(url: string, options: HttpCheckOptions): Prom
   const fetchImpl = options.fetchImpl ?? fetch;
 
   // 1. Plain GET: status, security headers, disclosure headers, cookies.
-  const res = await toolFetch(url, { method: 'GET' }, fetchImpl);
+  const res = await timedFetch('Request', url, { method: 'GET' }, fetchImpl, options.onProgress);
   await res.body?.cancel();
   results.push({ type: 'HEADER', data: { check: 'response', url, status: res.status, location: res.headers.get('location') } });
 
@@ -69,7 +79,7 @@ export async function runHttpCheck(url: string, options: HttpCheckOptions): Prom
   for (const raw of res.headers.getSetCookie()) results.push(parseSetCookie(url, raw));
 
   // 2. CORS probe with a foreign Origin.
-  const cors = await toolFetch(url, { method: 'GET', headers: { origin: CORS_PROBE_ORIGIN } }, fetchImpl);
+  const cors = await timedFetch(`CORS probe (Origin: ${CORS_PROBE_ORIGIN})`, url, { method: 'GET', headers: { origin: CORS_PROBE_ORIGIN } }, fetchImpl, options.onProgress);
   await cors.body?.cancel();
   const allowOrigin = cors.headers.get('access-control-allow-origin');
   results.push({
@@ -89,13 +99,14 @@ export async function runHttpCheck(url: string, options: HttpCheckOptions): Prom
   if (parsed.protocol === 'https:') {
     const httpUrl = `http://${parsed.hostname}${parsed.pathname}${parsed.search}`;
     if (!(await options.allows({ url: httpUrl }))) {
+      options.onProgress?.(`Plain HTTP probe skipped: ${httpUrl} is out of scope`);
       results.push({
         type: 'REDIRECT',
         data: { from: httpUrl, status: null, location: null, redirects_to_https: null, error: 'skipped: plain HTTP is out of scope' },
       });
     } else {
       try {
-        const plain = await toolFetch(httpUrl, { method: 'GET' }, fetchImpl);
+        const plain = await timedFetch('Plain HTTP probe', httpUrl, { method: 'GET' }, fetchImpl, options.onProgress);
         await plain.body?.cancel();
         const location = plain.headers.get('location');
         results.push({

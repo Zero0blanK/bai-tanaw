@@ -16,3 +16,6 @@ export interface ToolOutput<R> {
   /** Facts learned while running (e.g. where the OpenAPI spec was found), merged into scans.params. */
   params?: Record<string, string>;
 }
+
+/** Receives short progress lines for the live log. */
+export type Progress = ((msg: string) => void) | undefined;

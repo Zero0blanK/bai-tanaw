@@ -4,7 +4,7 @@ import { Resolver } from 'node:dns/promises';
 import type { CaaRecord } from 'node:dns';
 import type { ScanResultInput } from '@tanaw/shared';
 import { truncate } from '@tanaw/shared/node';
-import type { ToolOutput } from './http.js';
+import type { Progress, ToolOutput } from './http.js';
 
 export const RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'CAA'] as const;
 type RecordType = (typeof RECORD_TYPES)[number];
@@ -46,13 +46,19 @@ async function lookup(resolver: DnsResolver, host: string, type: RecordType): Pr
   }
 }
 
-export async function runDnsLookup(host: string, resolver: DnsResolver = new Resolver({ timeout: 5_000, tries: 2 })): Promise<ToolOutput<ScanResultInput>> {
+export async function runDnsLookup(
+  host: string,
+  resolver: DnsResolver = new Resolver({ timeout: 5_000, tries: 2 }),
+  onProgress?: Progress,
+): Promise<ToolOutput<ScanResultInput>> {
   const results: ScanResultInput[] = [];
   const errors: string[] = [];
 
   for (const type of RECORD_TYPES) {
     try {
-      for (const record of await lookup(resolver, host, type)) {
+      const records = await lookup(resolver, host, type);
+      onProgress?.(`${type} ${host}: ${records.length === 0 ? 'no records' : records.map((r) => r.value).slice(0, 6).join(', ')}${records.length > 6 ? ` and ${records.length - 6} more` : ''}`);
+      for (const record of records) {
         results.push({
           type: 'DNS_RECORD',
           data: { host, record_type: type, name: host, ttl: record.ttl, value: truncate(record.value, 500) ?? '' },
@@ -61,6 +67,7 @@ export async function runDnsLookup(host: string, resolver: DnsResolver = new Res
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
       if (!EMPTY_CODES.has(code)) errors.push(`${type}: ${code || (error as Error).message}`);
+      onProgress?.(`${type} ${host}: ${EMPTY_CODES.has(code) ? 'no records' : `lookup failed (${code || (error as Error).message})`}`);
     }
   }
 
