@@ -1,6 +1,6 @@
 import type { EvidenceType, FindingCategory, FindingSource, FindingStatus, Prisma } from '@prisma/client';
 import { prisma, type Tx } from '../config/prisma.js';
-import { DEDUP_STATUSES, deriveToolFindings, type RuleResult } from '@tanaw/shared';
+import { DEDUP_STATUSES, deriveToolFindings, SEVERITIES, type FindingSort, type RuleResult } from '@tanaw/shared';
 import { redact } from '@tanaw/shared/node';
 
 const userSelect = { select: { id: true, name: true, email: true } } as const;
@@ -11,8 +11,45 @@ export interface FindingFilters {
   category?: FindingCategory | undefined;
   source?: FindingSource | undefined;
   q?: string | undefined;
+  sort?: FindingSort | undefined;
   page: number;
   limit: number;
+}
+
+/** Severity and CVSS sorts rank in code (confirmed value, else suggested), over at most this many matches. */
+export const MAX_RANKED_FINDINGS = 5000;
+
+type Rankable = { id: string; created_at: Date; final_severity: string | null; ai_severity: string | null; cvss_score: number | null; suggested_cvss_score: number | null };
+
+/** Lower is more severe; unrated sorts after INFO. */
+const severityRank = (f: Rankable) => {
+  const i = SEVERITIES.indexOf((f.final_severity ?? f.ai_severity ?? '') as (typeof SEVERITIES)[number]);
+  return i === -1 ? SEVERITIES.length : i;
+};
+const cvssOf = (f: Rankable) => f.cvss_score ?? f.suggested_cvss_score;
+
+/** Orders by severity or CVSS, unrated always last, ties newest first. */
+export function rankFindings<T extends Rankable>(rows: T[], sort: 'severity' | 'severity_asc' | 'cvss' | 'cvss_asc'): T[] {
+  const newestFirst = (a: T, b: T) => b.created_at.getTime() - a.created_at.getTime();
+  return [...rows].sort((a, b) => {
+    if (sort === 'severity' || sort === 'severity_asc') {
+      const [ra, rb] = [severityRank(a), severityRank(b)];
+      const unrated = SEVERITIES.length;
+      if (ra !== rb) {
+        if (ra === unrated) return 1;
+        if (rb === unrated) return -1;
+        return sort === 'severity' ? ra - rb : rb - ra;
+      }
+      return newestFirst(a, b);
+    }
+    const [ca, cb] = [cvssOf(a), cvssOf(b)];
+    if (ca !== cb) {
+      if (ca === null) return 1;
+      if (cb === null) return -1;
+      return sort === 'cvss' ? cb - ca : ca - cb;
+    }
+    return newestFirst(a, b);
+  });
 }
 
 export const findingRepository = {
@@ -32,17 +69,31 @@ export const findingRepository = {
           }
         : {}),
     };
-    const [items, total] = await prisma.$transaction([
-      prisma.finding.findMany({
+    const include = { target: { select: { id: true, name: true } }, _count: { select: { evidence: true } } } as const;
+    const sort = filters.sort ?? 'newest';
+    const skip = (filters.page - 1) * filters.limit;
+
+    if (sort === 'severity' || sort === 'severity_asc' || sort === 'cvss' || sort === 'cvss_asc') {
+      // "Confirmed, else suggested" can't be expressed in Prisma's orderBy: rank the matches here, then load the page.
+      const all = await prisma.finding.findMany({
         where,
-        orderBy: [{ created_at: 'desc' }],
-        skip: (filters.page - 1) * filters.limit,
-        take: filters.limit,
-        include: {
-          target: { select: { id: true, name: true } },
-          _count: { select: { evidence: true } },
-        },
-      }),
+        select: { id: true, created_at: true, final_severity: true, ai_severity: true, cvss_score: true, suggested_cvss_score: true },
+        orderBy: { created_at: 'desc' },
+        take: MAX_RANKED_FINDINGS,
+      });
+      const pageIds = rankFindings(all, sort)
+        .slice(skip, skip + filters.limit)
+        .map((f) => f.id);
+      const rows = await prisma.finding.findMany({ where: { id: { in: pageIds } }, include });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const items = pageIds.map((id) => byId.get(id)).filter((r): r is (typeof rows)[number] => r !== undefined);
+      return { items, total: Math.min(await prisma.finding.count({ where }), MAX_RANKED_FINDINGS) };
+    }
+
+    const orderBy: Prisma.FindingOrderByWithRelationInput[] =
+      sort === 'oldest' ? [{ created_at: 'asc' }] : sort === 'title' ? [{ title: 'asc' }, { created_at: 'desc' }] : [{ created_at: 'desc' }];
+    const [items, total] = await prisma.$transaction([
+      prisma.finding.findMany({ where, orderBy, skip, take: filters.limit, include }),
       prisma.finding.count({ where }),
     ]);
     return { items, total };

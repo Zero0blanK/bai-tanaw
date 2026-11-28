@@ -225,7 +225,12 @@ export const ScanResultsQuery = paginationQuery.extend({
 
 // ─── Findings ─────────────────────────────────────────────────────────────────
 
+/** Findings list orders. Severity and CVSS use the confirmed value, else the suggested one; unrated last. */
+export const FINDING_SORTS = ['newest', 'oldest', 'severity', 'severity_asc', 'cvss', 'cvss_asc', 'title'] as const;
+export type FindingSort = (typeof FINDING_SORTS)[number];
+
 export const ListFindingsQuery = paginationQuery.extend({
+  sort: z.enum(FINDING_SORTS).default('newest'),
   target_id: uuid('target_id').optional(),
   status: z.enum(FINDING_STATUSES).optional(),
   category: z.enum(FINDING_CATEGORIES).optional(),

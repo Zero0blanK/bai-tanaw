@@ -96,6 +96,34 @@ describe.skipIf(!hasTestDb)('findings, verification, evidence, dashboard and rep
     });
   });
 
+  describe('sorting', () => {
+    it('sorts by severity and CVSS (confirmed, else suggested; unrated last), title and age', async () => {
+      const base = { target_id: targetId, category: 'SECURITY_CONFIG' as const, description: 'd', affected_asset: BASE, source: 'TOOL' as const };
+      const rows = [
+        { title: 'B low', ai_severity: 'LOW' as const, suggested_cvss_score: 3.1 },
+        { title: 'A unrated' },
+        { title: 'C confirmed high', ai_severity: 'LOW' as const, final_severity: 'HIGH' as const, cvss_score: 7.5, suggested_cvss_score: 2.0 },
+        { title: 'D medium', ai_severity: 'MEDIUM' as const, suggested_cvss_score: 5.4 },
+      ];
+      for (const [i, r] of rows.entries()) await prisma.finding.create({ data: { ...base, ...r, created_at: new Date(Date.UTC(2026, 0, 1 + i)) } });
+
+      const titles = async (sort: string) =>
+        ((await as(request(app).get('/api/findings').query({ sort }))).body.data as Array<{ title: string }>).map((f) => f.title);
+      expect(await titles('severity')).toEqual(['C confirmed high', 'D medium', 'B low', 'A unrated']);
+      expect(await titles('severity_asc')).toEqual(['B low', 'D medium', 'C confirmed high', 'A unrated']);
+      expect(await titles('cvss')).toEqual(['C confirmed high', 'D medium', 'B low', 'A unrated']);
+      expect(await titles('cvss_asc')).toEqual(['B low', 'D medium', 'C confirmed high', 'A unrated']);
+      expect(await titles('title')).toEqual(['A unrated', 'B low', 'C confirmed high', 'D medium']);
+      expect(await titles('oldest')).toEqual(['B low', 'A unrated', 'C confirmed high', 'D medium']);
+      expect(await titles('newest')).toEqual(['D medium', 'C confirmed high', 'A unrated', 'B low']);
+
+      const paged = await as(request(app).get('/api/findings').query({ sort: 'severity', page: 2, limit: 2 }));
+      expect(paged.body.data.map((f: { title: string }) => f.title)).toEqual(['B low', 'A unrated']);
+      expect(paged.body.meta.total).toBe(4);
+      expect((await as(request(app).get('/api/findings').query({ sort: 'risk' }))).status).toBe(400);
+    });
+  });
+
   describe('verification (the status machine)', () => {
     it('confirms with severity, a CVSS vector it scores itself, and evidence; logs the decision in a transaction', async () => {
       const f = await manualFinding();

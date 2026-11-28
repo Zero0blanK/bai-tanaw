@@ -1,6 +1,6 @@
 'use client';
 
-import { FINDING_CATEGORIES, FINDING_SOURCES, type FindingStatus } from '@tanaw/shared';
+import { FINDING_CATEGORIES, FINDING_SOURCES, type FindingStatus, FINDING_SORTS, type FindingSort } from '@tanaw/shared';
 import { ArrowRight, Paperclip, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -190,6 +190,16 @@ function Preview({ id, canVerify, onDecided }: { id: string; canVerify: boolean;
   );
 }
 
+const SORT_LABEL: Record<FindingSort, string> = {
+  newest: 'Sort: newest first',
+  oldest: 'Sort: oldest first',
+  severity: 'Sort: severity, highest first',
+  severity_asc: 'Sort: severity, lowest first',
+  cvss: 'Sort: CVSS, highest first',
+  cvss_asc: 'Sort: CVSS, lowest first',
+  title: 'Sort: title A-Z',
+};
+
 function FindingsView() {
   const router = useRouter();
   const pathname = usePathname();
@@ -200,7 +210,8 @@ function FindingsView() {
   const filters = Object.fromEntries(FILTERS.map((k) => [k, params.get(k) ?? ''])) as Record<(typeof FILTERS)[number], string>;
   const page = Number(params.get('page') ?? 1) || 1;
   const targets = useApi<Target[]>('/targets');
-  const findings = useApi<Finding[]>('/findings', { ...filters, page, limit: 25 });
+  const sort = (FINDING_SORTS as readonly string[]).includes(params.get('sort') ?? '') ? (params.get('sort') as FindingSort) : 'newest';
+  const findings = useApi<Finding[]>('/findings', { ...filters, sort, page, limit: 25 });
   useReloadOn(PENDING_CHANGED_EVENT, findings.reload);
   const [search, setSearch] = useState(filters.q);
   const [selected, setSelected] = useState<string | null>(params.get('focus'));
@@ -291,11 +302,23 @@ function FindingsView() {
 
       <Tabs label="Finding status" value={filters.status} onChange={(v) => setParam('status', v)} tabs={STATUS_TABS.map((t) => ({ value: t.value, label: t.label, attention: t.value === 'PENDING' }))} />
 
-      <div className="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
         <SearchInput label="Search findings" placeholder="Search title, asset or description" value={search} onChange={(e) => setSearch(e.target.value)} />
         {filterSelect('target_id', 'Target', (targets.data ?? []).map((t) => [t.id, t.name]))}
         {filterSelect('category', 'Category', FINDING_CATEGORIES.map((c) => [c, CATEGORY_LABEL[c]]))}
         {filterSelect('source', 'Source', FINDING_SOURCES.map((s) => [s, SOURCE_LABEL[s]]))}
+        <div className="min-w-0">
+          <Label htmlFor="f-sort" className="sr-only">
+            Sort
+          </Label>
+          <Select id="f-sort" value={sort} onChange={(e) => setParam('sort', e.target.value === 'newest' ? '' : e.target.value)}>
+            {FINDING_SORTS.map((v) => (
+              <option key={v} value={v}>
+                {SORT_LABEL[v]}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
 
       {findings.error && <Alert kind="error">{findings.error}</Alert>}
