@@ -14,6 +14,11 @@ const EnvSchema = z.object({
   ASSESSMENT_ALLOWED_HOSTS: z.string().default(''),
 
   NMAP_BIN: z.string().default('nmap'),
+  /** When set, Nmap runs in this Docker image (`docker run --rm`) instead of NMAP_BIN, e.g. tanaw-nmap:local. */
+  NMAP_DOCKER_IMAGE: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9._/:-]{0,199}$/, 'must be a Docker image name like tanaw-nmap:local')
+    .optional(),
   NMAP_DEFAULT_PORTS: z.string().default('80,443'),
   TOOL_TIMEOUT_MS: z.coerce.number().int().min(1000).default(900_000),
   ZAP_API_URL: z.url().default('http://localhost:8090'),

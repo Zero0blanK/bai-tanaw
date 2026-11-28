@@ -14,6 +14,7 @@
   ],
   "scripts": {
     "infra:up": "docker compose up -d postgres redis zap mailpit",
+    "nmap:build": "docker compose --profile tools build nmap",
     "infra:down": "docker compose down",
     "env:init": "node scripts/init-env.mjs",
     "demo:up": "docker compose --profile app up -d --build",

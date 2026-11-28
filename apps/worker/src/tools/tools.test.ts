@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeFetch, startServer } from '../test/helpers.js';
 import { runDnsLookup, type DnsResolver } from './dns.js';
 import { CORS_PROBE_ORIGIN, runHttpCheck } from './httpCheck.js';
-import { buildNmapArgs, runNmap } from './nmap.js';
+import { buildNmapArgs, dockerNmapCommand, runNmap } from './nmap.js';
 import { discoverOpenApi, runOpenApiImport } from './openapi.js';
 import { runZap } from './zap.js';
 
@@ -155,6 +155,15 @@ describe('Nmap', () => {
     ]);
     expect(() => buildNmapArgs('a.dev', '80', { timing: 'T5' })).toThrow(/timing/);
     expect(() => buildNmapArgs('a.dev', '80', { timing: 'T3 --script=vuln' })).toThrow(/timing/);
+  });
+
+  it('wraps Nmap in docker run with its own host timeout, and refuses odd image names', () => {
+    expect(dockerNmapCommand('tanaw-nmap:local', ['-T3', '--', 'a.dev'], 900_000)).toEqual({
+      file: 'docker',
+      args: ['run', '--rm', '--pull', 'never', '--add-host', 'host.docker.internal:host-gateway', 'tanaw-nmap:local', '--host-timeout', '895s', '-T3', '--', 'a.dev'],
+    });
+    expect(() => dockerNmapCommand('--privileged', [], 1000)).toThrow(/image/);
+    expect(() => dockerNmapCommand('img;rm', [], 1000)).toThrow(/image/);
   });
 
   it('refuses unsafe hosts and ports before anything runs', () => {

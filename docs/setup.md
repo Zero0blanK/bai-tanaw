@@ -188,8 +188,11 @@ Sign in with the email and password from `.env` (see Path A, step 4).
 > **Don't run both paths at once.** Path A's containers already use ports 3000 and 4000. Stop them first with
 > `npm run demo:down`.
 
-> **Nmap in Path B:** the worker on your computer needs Nmap installed (<https://nmap.org/download>) to run Nmap
-> scans. Everything else works without it. The Docker worker in Path A already has Nmap.
+> **Nmap in Path B:** the worker on your computer needs Nmap to run Nmap scans; without it the scan fails with
+> `spawn nmap ENOENT`. Either install Nmap (<https://nmap.org/download>), or run it in Docker instead: build the image
+> once with `npm run nmap:build`, set `NMAP_DOCKER_IMAGE=tanaw-nmap:local` in `.env`, and restart `npm run dev`.
+> In Docker mode, a target running on your own computer must use `host.docker.internal` as its host. The Docker worker
+> in Path A already has Nmap.
 
 ## 5. After you sign in
 
@@ -277,6 +280,7 @@ appear in git, logs, screenshots or chat. Empty values count as "not set".
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` / `SEED_ADMIN_NAME` | seed | for the seed | `admin@tanaw.local` / **secret** / `Bai-Tanaw Admin` | The first admin. Password: 12+ characters with upper and lower case, a digit and a symbol. |
 | `ASSESSMENT_ALLOWED_HOSTS` | api, worker | **effectively yes** | `bayawjobs.riomar.dev,localhost` | The only hosts Bai-Tanaw may ever contact. Empty means everything is blocked. |
 | `NMAP_BIN` | worker | no | `nmap` | Where Nmap is installed. |
+| `NMAP_DOCKER_IMAGE` | worker (Path B) | no | empty | Runs Nmap in this Docker image instead, e.g. `tanaw-nmap:local` (`npm run nmap:build`). |
 | `NMAP_DEFAULT_PORTS` | api, worker | no | `80,443` | Ports Nmap checks when none are given. |
 | `TOOL_TIMEOUT_MS` | worker | no | `900000` | Longest a scan may run (15 minutes). |
 | `ZAP_API_URL` / `ZAP_API_KEY` | worker | for ZAP | `http://127.0.0.1:8090` / **secret** | How the worker talks to the ZAP scanner. |

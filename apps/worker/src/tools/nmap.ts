@@ -45,13 +45,28 @@ const defaultExec: ExecFileFn = (file, args, options) =>
     });
   });
 
+/**
+ * Wraps the Nmap arguments in `docker run`. Killing the docker client on timeout does not stop the container, so
+ * Nmap also gets its own --host-timeout and ends by itself. The image must already be built (--pull never).
+ */
+export function dockerNmapCommand(image: string, args: string[], timeoutMs: number): { file: string; args: string[] } {
+  if (!/^[a-z0-9][a-z0-9._/:-]{0,199}$/.test(image)) throw new Error('Refusing to run Nmap: invalid Docker image name');
+  const seconds = Math.max(1, Math.floor(timeoutMs / 1000) - 5);
+  return {
+    file: 'docker',
+    // host.docker.internal lets the container reach a target running on this computer.
+    args: ['run', '--rm', '--pull', 'never', '--add-host', 'host.docker.internal:host-gateway', image, '--host-timeout', `${seconds}s`, ...args],
+  };
+}
+
 export async function runNmap(
   host: string,
   ports: string,
-  options: { bin: string; timeoutMs: number; exec?: ExecFileFn } & NmapRunOptions,
+  options: { bin: string; timeoutMs: number; dockerImage?: string | undefined; exec?: ExecFileFn } & NmapRunOptions,
 ): Promise<ToolOutput<ScanResultInput> & { hosts: Array<{ host: string; port?: number | undefined }> }> {
-  const args = buildNmapArgs(host, ports, options);
-  const { stdout } = await (options.exec ?? defaultExec)(options.bin, args, {
+  const nmapArgs = buildNmapArgs(host, ports, options);
+  const { file, args } = options.dockerImage ? dockerNmapCommand(options.dockerImage, nmapArgs, options.timeoutMs) : { file: options.bin, args: nmapArgs };
+  const { stdout } = await (options.exec ?? defaultExec)(file, args, {
     timeout: options.timeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
     windowsHide: true,

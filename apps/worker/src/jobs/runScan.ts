@@ -58,6 +58,7 @@ async function runTool(
     case 'NMAP': {
       const out = await deps.nmap(params.host as string, params.ports as string, {
         bin: env.NMAP_BIN,
+        dockerImage: env.NMAP_DOCKER_IMAGE,
         timeoutMs: env.TOOL_TIMEOUT_MS,
         timing: params.nmap?.timing,
         versionDetection: params.nmap?.version_detection,

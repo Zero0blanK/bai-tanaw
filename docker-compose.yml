@@ -64,6 +64,13 @@ services:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
 
+  # Nmap image for the development worker (NMAP_DOCKER_IMAGE=tanaw-nmap:local). Build only, never started:
+  # the worker runs it once per Nmap scan with `docker run --rm`.
+  nmap:
+    profiles: ["tools"]
+    build: infra/nmap
+    image: tanaw-nmap:local
+
   # ── Application services (enable with --profile app) ──
   api:
     profiles: ["app"]
@@ -104,6 +111,8 @@ services:
     environment:
       NODE_ENV: production
       NMAP_BIN: nmap
+      # The container has Nmap itself; never run it through Docker from inside Docker.
+      NMAP_DOCKER_IMAGE: ""
       STORAGE_LOCAL_DIR: /app/storage
       DATABASE_URL: postgresql://${POSTGRES_USER:-tanaw}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-tanaw}
       REDIS_URL: redis://redis:6379
