@@ -116,6 +116,30 @@ export const zapAddonService = {
     return { id, installed: true };
   },
 
+  /**
+   * Installs each id in turn (ZAP changes its own state on every install, so not in parallel). One failure doesn't
+   * stop the rest; a ZAP that is down does, since every later call would fail the same way.
+   */
+  async installMany(ids: string[], actor: Actor, fetchImpl: typeof fetch = fetch): Promise<{ installed: string[]; failed: Array<{ id: string; error: string }> }> {
+    ids.forEach(assertId);
+    const installed: string[] = [];
+    const failed: Array<{ id: string; error: string }> = [];
+    for (const id of ids) {
+      try {
+        await zapCall('action', 'installAddon', { id }, fetchImpl);
+        installed.push(id);
+      } catch (error) {
+        if (error instanceof ServiceUnavailableError && installed.length === 0 && failed.length === 0) throw error;
+        if (!(error instanceof BadRequestError) && !(error instanceof ServiceUnavailableError)) throw error;
+        failed.push({ id, error: error.message });
+      }
+    }
+    if (installed.length > 0) {
+      await auditService.log('settings_updated', actor, { metadata: { setting: 'zap_addons', change: 'installed', addon_ids: installed } });
+    }
+    return { installed, failed };
+  },
+
   async uninstall(id: string, actor: Actor, fetchImpl: typeof fetch = fetch): Promise<{ id: string; installed: false }> {
     assertId(id);
     await zapCall('action', 'uninstallAddon', { id }, fetchImpl);

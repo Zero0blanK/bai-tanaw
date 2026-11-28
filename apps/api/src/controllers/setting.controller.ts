@@ -2,6 +2,7 @@ import { AiSettingsBody } from '@tanaw/shared';
 import type { Request, Response } from 'express';
 import { settingService } from '../services/setting.service.js';
 import { zapAddonService } from '../services/zapAddon.service.js';
+import { ZapAddonBulkBody } from '../validations/common.js';
 import { ok } from '../utils/apiResponse.js';
 import { currentActor } from '../utils/request.js';
 
@@ -24,6 +25,12 @@ export const settingController = {
 
   async installZapAddon(req: Request, res: Response) {
     ok(res, await zapAddonService.install(String(req.params.addonId), currentActor(req)), 'Add-on installed');
+  },
+
+  async installZapAddons(req: Request, res: Response) {
+    const { ids } = ZapAddonBulkBody.parse(req.body);
+    const result = await zapAddonService.installMany(ids, currentActor(req));
+    ok(res, result, `${result.installed.length} of ${ids.length} add-ons installed`);
   },
 
   async uninstallZapAddon(req: Request, res: Response) {

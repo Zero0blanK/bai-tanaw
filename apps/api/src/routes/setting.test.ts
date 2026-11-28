@@ -182,3 +182,40 @@ describe.skipIf(!hasTestDb)('ZAP add-ons', () => {
     expect((await as(request(app).post('/api/settings/zap/addons/x'), token)).status).toBe(403);
   });
 });
+
+describe.skipIf(!hasTestDb)('ZAP add-ons, bulk install', () => {
+  let app = createApp();
+  let admin: string;
+
+  beforeEach(async () => {
+    await resetDb();
+    app = createApp();
+    const user = await createUser('ADMIN');
+    admin = (await login(app, user.email)).token;
+  });
+  afterEach(() => vi.restoreAllMocks());
+  afterAll(() => prisma.$disconnect());
+
+  const as = (req: request.Test) => req.set('authorization', `Bearer ${admin}`);
+
+  it('installs each id once, keeps going past a failure, and audits the installed ones', async () => {
+    const ids: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const id = new URL(String(input)).searchParams.get('id') ?? '';
+      ids.push(id);
+      return id === 'missing' ? Response.json({ code: 'does_not_exist', message: 'Add-on does not exist' }, { status: 400 }) : Response.json({ Result: 'OK' });
+    });
+    const res = await as(request(app).post('/api/settings/zap/addons')).send({ ids: ['ascanrulesBeta', 'missing', 'ascanrulesBeta', 'pscanrulesBeta'] });
+    expect(res.status).toBe(200);
+    expect(ids).toEqual(['ascanrulesBeta', 'missing', 'pscanrulesBeta']);
+    expect(res.body.data).toEqual({ installed: ['ascanrulesBeta', 'pscanrulesBeta'], failed: [{ id: 'missing', error: 'ZAP: Add-on does not exist' }] });
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { action: 'settings_updated' } });
+    expect(log.metadata).toEqual({ setting: 'zap_addons', change: 'installed', addon_ids: ['ascanrulesBeta', 'pscanrulesBeta'] });
+  });
+
+  it('validates the list', async () => {
+    for (const body of [{ ids: [] }, { ids: ['a.b'] }, { ids: Array.from({ length: 21 }, (_, i) => `a${i}`) }, {}]) {
+      expect((await as(request(app).post('/api/settings/zap/addons')).send(body)).status).toBe(400);
+    }
+  });
+});

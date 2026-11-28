@@ -237,6 +237,8 @@ function ZapAddonsCard() {
   const [search, setSearch] = useState('');
   const [installedOnly, setInstalledOnly] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirm = useConfirm();
   const toast = useToast();
@@ -248,6 +250,35 @@ function ZapAddonsCard() {
     );
   }, [addons.data, search, installedOnly]);
   const installedCount = addons.data?.filter((a) => a.installed).length ?? 0;
+
+  // Same cap as the API: each install can take a while.
+  const MAX_BULK = 20;
+  const busy = busyId !== null || bulkBusy;
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < MAX_BULK) next.add(id);
+      return next;
+    });
+
+  async function installSelected() {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setError(null);
+    try {
+      const { data } = await api<{ installed: string[]; failed: Array<{ id: string; error: string }> }>('/settings/zap/addons', { method: 'POST', body: { ids } });
+      toast({ title: `${data.installed.length} of ${ids.length} add-ons installed`, body: 'They apply from the next ZAP scan.' });
+      if (data.failed.length > 0) setError(`Not installed: ${data.failed.map((f) => `${f.id} (${f.error})`).join('; ')}`);
+      setSelected(new Set(data.failed.map((f) => f.id)));
+      await addons.reload();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function change(addon: ZapAddon, install: boolean) {
     if (!install) {
@@ -285,6 +316,10 @@ function ZapAddonsCard() {
           <input type="checkbox" checked={installedOnly} onChange={(e) => setInstalledOnly(e.target.checked)} />
           Installed only
         </label>
+        <Button className="ml-auto" onClick={() => void installSelected()} loading={bulkBusy} disabled={selected.size === 0 || busy}>
+          <Download className="h-4 w-4" aria-hidden />
+          Install selected{selected.size > 0 ? ` (${selected.size})` : ''}
+        </Button>
       </div>
       {addons.loading && !addons.data && (
         <CardBody>
@@ -306,6 +341,9 @@ function ZapAddonsCard() {
           <Table>
             <thead>
               <tr>
+                <Th className="w-10">
+                  <span className="sr-only">Select</span>
+                </Th>
                 <Th>Add-on</Th>
                 <Th>Maturity</Th>
                 <Th>Version</Th>
@@ -315,6 +353,17 @@ function ZapAddonsCard() {
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id}>
+                  <Td>
+                    {!a.installed && (
+                      <input
+                        type="checkbox"
+                        checked={selected.has(a.id)}
+                        onChange={() => toggle(a.id)}
+                        disabled={busy || (!selected.has(a.id) && selected.size >= MAX_BULK)}
+                        aria-label={`Select ${a.name}`}
+                      />
+                    )}
+                  </Td>
                   <Td>
                     <span className="flex items-center gap-1.5 font-semibold text-ink-900">
                       {a.name}
@@ -333,13 +382,13 @@ function ZapAddonsCard() {
                       a.mandatory ? (
                         <span className="text-xs text-ink-500">Built in</span>
                       ) : (
-                        <Button size="sm" variant="danger" onClick={() => void change(a, false)} loading={busyId === a.id} disabled={busyId !== null}>
+                        <Button size="sm" variant="danger" onClick={() => void change(a, false)} loading={busyId === a.id} disabled={busy}>
                           <Trash2 className="h-4 w-4" aria-hidden />
                           Remove
                         </Button>
                       )
                     ) : (
-                      <Button size="sm" variant="secondary" onClick={() => void change(a, true)} loading={busyId === a.id} disabled={busyId !== null}>
+                      <Button size="sm" variant="secondary" onClick={() => void change(a, true)} loading={busyId === a.id} disabled={busy}>
                         <Download className="h-4 w-4" aria-hidden />
                         Install
                       </Button>

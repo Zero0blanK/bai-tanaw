@@ -5,8 +5,17 @@ export const IdParams = z.object({ id: uuid('id') });
 
 export const ScopeRuleParams = z.object({ id: uuid('id'), ruleId: uuid('ruleId') });
 
-export const ZapAddonParams = z.object({
-  addonId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'addonId may only contain letters, digits, - and _'),
+const zapAddonId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'add-on ids may only contain letters, digits, - and _');
+
+export const ZapAddonParams = z.object({ addonId: zapAddonId });
+
+/** Installed one after another; each can take a while, so the list is kept short. */
+export const ZapAddonBulkBody = z.object({
+  ids: z
+    .array(zapAddonId)
+    .min(1, 'pick at least one add-on')
+    .max(20, 'install at most 20 add-ons at once')
+    .transform((ids) => [...new Set(ids)]),
 });
 
 export const AuditLogQuery = z.object({
