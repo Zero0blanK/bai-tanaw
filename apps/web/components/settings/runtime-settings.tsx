@@ -3,7 +3,6 @@
 import { RuntimeSettingsBody } from '@tanaw/shared';
 import { Save } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Alert, Spinner } from '@/components/ui/feedback';
@@ -107,31 +106,20 @@ export function RuntimeSettingsCard({ title, description, fields }: { title: str
       <CardHeader title={title} description={description} />
       <CardBody>
         <form onSubmit={submit} className="grid max-w-3xl grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
-          {fields.map((f) => {
-            const overridden = data.saved[f.key] !== undefined;
-            return (
-              <Field
-                key={f.key}
-                label={f.label}
-                htmlFor={`rt-${f.key}`}
-                hint={`${f.hint} Empty uses .env (${String(data.defaults[f.key])}).`}
-              >
-                <div className="flex items-center gap-2">
-                  <Input
-                    id={`rt-${f.key}`}
-                    value={values[f.key] ?? ''}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                    placeholder={String(data.defaults[f.key])}
-                    inputMode={f.kind === 'number' ? 'numeric' : 'text'}
-                    {...(f.kind === 'number' ? { type: 'number', min: f.min, max: f.max, step: 1 } : { type: 'text' })}
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                  {overridden ? <Badge tone="blue">Settings</Badge> : <Badge tone="slate">.env</Badge>}
-                </div>
-              </Field>
-            );
-          })}
+          {fields.map((f) => (
+            <Field key={f.key} label={f.label} htmlFor={`rt-${f.key}`} hint={`${f.hint} Empty uses the default (${String(data.defaults[f.key])}).`}>
+              <Input
+                id={`rt-${f.key}`}
+                value={values[f.key] ?? ''}
+                onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                placeholder={String(data.defaults[f.key])}
+                inputMode={f.kind === 'number' ? 'numeric' : 'text'}
+                {...(f.kind === 'number' ? { type: 'number', min: f.min, max: f.max, step: 1 } : { type: 'text' })}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </Field>
+          ))}
           {error && (
             <div className="sm:col-span-2">
               <Alert kind="error">{error}</Alert>

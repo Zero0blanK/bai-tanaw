@@ -143,10 +143,7 @@ export function EmailSettingsCard() {
         title="Assessment emails"
         description="When a full assessment finishes, the worker emails a summary to the person who started it and to the extra recipients."
         actions={
-          <div className="flex gap-2">
-            <Badge tone={data.source === 'settings' ? 'blue' : 'slate'}>{data.source === 'settings' ? 'Saved in Settings' : 'From .env'}</Badge>
-            {data.enabled && !data.problem ? <Badge tone="green">On</Badge> : <Badge tone="amber">Off</Badge>}
-          </div>
+          data.enabled && !data.problem ? <Badge tone="green">On</Badge> : <Badge tone="amber">Off</Badge>
         }
       />
       <CardBody className="space-y-4">
