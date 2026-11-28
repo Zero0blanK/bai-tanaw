@@ -15,6 +15,11 @@ export const jobRepository = {
     return prisma.job.findMany({ where: { type: 'INTERPRET', ref_id: { in: scanIds } }, orderBy: { created_at: 'desc' } });
   },
 
+  /** Jobs not finished yet that work on these scans (tool runs and AI readings). */
+  listOpenForRefs(refIds: string[]) {
+    return prisma.job.findMany({ where: { ref_id: { in: refIds }, status: { in: ['WAITING', 'ACTIVE'] } }, select: { id: true, type: true, ref_id: true, bull_job_id: true } });
+  },
+
   findById(id: string) {
     return prisma.job.findUnique({ where: { id } });
   },

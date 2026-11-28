@@ -39,6 +39,11 @@ export const scanController = {
     ok(res, await scanService.latestAssessment(id));
   },
 
+  async abortAssessment(req: Request, res: Response) {
+    const { id } = IdParams.parse(req.params);
+    ok(res, await scanService.abortAssessment(id, currentActor(req)), 'Assessment aborted');
+  },
+
   async assessmentLog(req: Request, res: Response) {
     const { id } = IdParams.parse(req.params);
     ok(res, await scanService.assessmentLog(id));

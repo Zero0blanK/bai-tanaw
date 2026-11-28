@@ -5,6 +5,19 @@ import { prisma, type Tx } from '../config/prisma.js';
 const starterSelect = { select: { id: true, name: true, email: true } } as const;
 
 export const scanRepository = {
+  /**
+   * Marks the run's unfinished scans and open jobs FAILED with the reason, in one transaction. Only rows that are
+   * still open change, so a scan that finished a moment earlier keeps its result.
+   */
+  async abortOpen(scanIds: string[], jobIds: string[], reason: string) {
+    return prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const scans = await tx.scan.updateMany({ where: { id: { in: scanIds }, status: { in: ['QUEUED', 'RUNNING'] } }, data: { status: 'FAILED', error: reason, finished_at: now } });
+      const jobs = await tx.job.updateMany({ where: { id: { in: jobIds }, status: { in: ['WAITING', 'ACTIVE'] } }, data: { status: 'FAILED', failed_reason: reason, finished_at: now } });
+      return { scans: scans.count, jobs: jobs.count };
+    });
+  },
+
   /** Queued or running scans per target, for the "Scanning" indicators. */
   async activeCountsByTarget(): Promise<Map<string, number>> {
     const rows = await prisma.scan.groupBy({ by: ['target_id'], where: { status: { in: ['QUEUED', 'RUNNING'] } }, _count: { _all: true } });

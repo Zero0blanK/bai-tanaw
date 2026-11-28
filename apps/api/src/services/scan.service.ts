@@ -27,10 +27,12 @@ import { jobRepository } from '../repositories/job.repository.js';
 import { scanRepository } from '../repositories/scan.repository.js';
 import { targetRepository } from '../repositories/target.repository.js';
 import { withTransaction } from '../repositories/transaction.js';
-import { AuthorizationError, BadRequestError, NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
+import { AuthorizationError, BadRequestError, NotFoundError, ServiceUnavailableError, ConflictError } from '../utils/errors.js';
 import { aiService } from './ai.service.js';
 import { auditService, type Actor } from './audit.service.js';
-import { readScanLog } from '../queues/scanLog.js';
+import { removeQueuedJob } from '../queues/assessment.queue.js';
+import { appendScanLog, readScanLog, requestScanAbort } from '../queues/scanLog.js';
+import { userRepository } from '../repositories/user.repository.js';
 import { jobService } from './job.service.js';
 import { SCOPE_MESSAGES, scopeService } from './scope.service.js';
 import { TARGET_MESSAGES } from './target.service.js';
@@ -293,13 +295,39 @@ export const scanService = {
 
   /** Live log of the latest assessment run: every scan's progress lines, merged by time, newest last. */
   /** The latest assessment run of a target: its batch id and scans (id, tool). */
-  async latestBatch(targetId: string): Promise<{ batch_id: string | null; scans: Array<{ id: string; tool: string }> }> {
+  async latestBatch(targetId: string): Promise<{ batch_id: string | null; scans: Array<{ id: string; tool: string; status: string }> }> {
     await loadTarget(targetId);
     const scans = await scanRepository.listForTarget(targetId);
     const batchOf = (s: (typeof scans)[number]) => (s.params as ScanParams | null)?.batch_id ?? null;
     const latest = scans.find((s) => batchOf(s));
     const batchId = latest ? batchOf(latest) : null;
-    return { batch_id: batchId, scans: batchId ? scans.filter((s) => batchOf(s) === batchId).map((s) => ({ id: s.id, tool: s.tool })) : [] };
+    return { batch_id: batchId, scans: batchId ? scans.filter((s) => batchOf(s) === batchId).map((s) => ({ id: s.id, tool: s.tool, status: s.status })) : [] };
+  },
+
+  /**
+   * Aborts the latest run: removes jobs that haven't started from the queue, flags running scans for the worker to
+   * stop, and records every unfinished scan and job as aborted. 409 when nothing is running.
+   */
+  async abortAssessment(targetId: string, actor: Actor) {
+    const batch = await this.latestBatch(targetId);
+    const scanIds = batch.scans.map((s) => s.id);
+    const jobs = scanIds.length > 0 ? await jobRepository.listOpenForRefs(scanIds) : [];
+    const running = batch.scans.filter((s) => s.status === 'QUEUED' || s.status === 'RUNNING');
+    if (running.length === 0 && jobs.length === 0) throw new ConflictError('No assessment is running on this target');
+
+    const who = actor.id ? (await userRepository.findById(actor.id))?.name : undefined;
+    const reason = `Aborted by ${who ?? 'a user'}`;
+    // Flag first, so a scan that starts right now still sees it.
+    await Promise.all(running.map((s) => requestScanAbort(s.id)));
+    await Promise.all(jobs.map((j) => removeQueuedJob(j.bull_job_id ?? j.id)));
+    const counts = await scanRepository.abortOpen(scanIds, jobs.map((j) => j.id), reason);
+    await Promise.all(running.map((s) => appendScanLog(s.id, 'warn', reason)));
+
+    await auditService.log('assessment_aborted', actor, {
+      target_id: targetId,
+      metadata: { batch_id: batch.batch_id, scans: counts.scans, jobs: counts.jobs, tools: running.map((s) => s.tool) },
+    });
+    return { batch_id: batch.batch_id, aborted_scans: counts.scans, aborted_jobs: counts.jobs };
   },
 
   async assessmentLog(targetId: string) {

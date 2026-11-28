@@ -32,6 +32,19 @@ export async function enqueue(type: JobType, jobId: string): Promise<string> {
   return job.id ?? jobId;
 }
 
+/** Removes a job that hasn't started yet. A running (locked) job can't be removed; the abort flag stops it instead. */
+export async function removeQueuedJob(jobId: string): Promise<boolean> {
+  try {
+    const job = await getQueue().getJob(jobId);
+    if (!job || (await job.isActive())) return false;
+    await job.remove();
+    return true;
+  } catch {
+    // Already started, finished or gone: the database status and the abort flag still stop it.
+    return false;
+  }
+}
+
 export async function closeQueue(): Promise<void> {
   await queue?.close();
   queue = undefined;

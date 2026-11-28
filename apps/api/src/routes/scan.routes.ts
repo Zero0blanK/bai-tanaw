@@ -14,6 +14,7 @@ export function createTargetScanRouter(): Router {
   router.post('/:id/scans/all', assessor, validate({ params: IdParams, body: RunAllScansBody }), scanController.startAll);
   router.post('/:id/scans', assessor, validate({ params: IdParams, body: StartScanBody }), scanController.start);
   router.get('/:id/assessment', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.latestAssessment);
+  router.post('/:id/assessment/abort', assessor, validate({ params: IdParams }), scanController.abortAssessment);
   router.get('/:id/assessment/logs', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.assessmentLog);
   router.get('/:id/assessment/logs/stream', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.streamAssessmentLog);
   router.get('/:id/scans', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.listForTarget);

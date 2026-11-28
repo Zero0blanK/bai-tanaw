@@ -24,6 +24,7 @@ export const AUDIT_ACTIONS = [
   'scope_rule_deleted',
   'scope_blocked',
   'scan_started',
+  'assessment_aborted',
   'report_imported',
   'ai_requested',
   'finding_created',

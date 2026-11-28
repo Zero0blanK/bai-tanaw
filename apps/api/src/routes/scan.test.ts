@@ -3,9 +3,11 @@ import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const enqueue = vi.fn(async (_type: string, jobId: string) => jobId);
-vi.mock('../queues/assessment.queue.js', () => ({ enqueue, closeQueue: vi.fn() }));
+const removeQueuedJob = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('../queues/assessment.queue.js', () => ({ enqueue, closeQueue: vi.fn(), removeQueuedJob }));
 const readScanLog = vi.hoisted(() => vi.fn(async (_scanId: string): Promise<Array<{ n: number; t: string; level: 'info' | 'warn' | 'error'; msg: string }>> => []));
-vi.mock('../queues/scanLog.js', () => ({ readScanLog }));
+const requestScanAbort = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../queues/scanLog.js', () => ({ readScanLog, requestScanAbort, appendScanLog: vi.fn(async () => undefined) }));
 
 const { createApp } = await import('../app.js');
 const { prisma } = await import('../config/prisma.js');
@@ -151,6 +153,41 @@ describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
       ];
       for (const body of bad) expect((await as(request(app).post(`/api/targets/${id}/scans`)).send(body)).status, JSON.stringify(body)).toBe(400);
       expect(enqueue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /targets/:id/assessment/abort', () => {
+    it('aborts every unfinished scan and job of the latest run, once', async () => {
+      const id = await target();
+      const run = await as(request(app).post(`/api/targets/${id}/scans/all`)).send({});
+      const runs = run.body.data.runs as Array<{ scan: { id: string; tool: string }; job: { id: string } }>;
+      // One scan already finished and one is running when the user aborts.
+      const done = runs.find((r) => r.scan.tool === 'DNS')!;
+      await prisma.scan.update({ where: { id: done.scan.id }, data: { status: 'DONE' } });
+      await prisma.job.update({ where: { id: done.job.id }, data: { status: 'COMPLETED' } });
+      const zap = runs.find((r) => r.scan.tool === 'ZAP')!;
+      await prisma.scan.update({ where: { id: zap.scan.id }, data: { status: 'RUNNING' } });
+      requestScanAbort.mockClear();
+      removeQueuedJob.mockClear();
+
+      const res = await as(request(app).post(`/api/targets/${id}/assessment/abort`));
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ batch_id: run.body.data.batch_id, aborted_scans: 4, aborted_jobs: 4 });
+      expect(requestScanAbort).toHaveBeenCalledTimes(4);
+      expect(removeQueuedJob).toHaveBeenCalledTimes(4);
+
+      const scans = await prisma.scan.findMany({ where: { target_id: id } });
+      expect(scans.find((s) => s.id === done.scan.id)?.status).toBe('DONE');
+      for (const s of scans.filter((s) => s.id !== done.scan.id)) expect(s).toMatchObject({ status: 'FAILED', error: expect.stringMatching(/^Aborted by /) });
+      expect(await prisma.auditLog.count({ where: { action: 'assessment_aborted', target_id: id } })).toBe(1);
+
+      expect((await as(request(app).post(`/api/targets/${id}/assessment/abort`))).status).toBe(409);
+    });
+
+    it('is for assessors only', async () => {
+      const id = await target();
+      const viewer = (await login(app, (await createUser('VIEWER')).email)).token;
+      expect((await as(request(app).post(`/api/targets/${id}/assessment/abort`), viewer)).status).toBe(403);
     });
   });
 

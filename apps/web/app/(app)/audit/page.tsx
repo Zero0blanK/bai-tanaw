@@ -20,6 +20,7 @@ const ACTIONS = [
   'scan_started', 'report_imported', 'ai_requested',
   'finding_created', 'finding_verified', 'remediation_set', 'evidence_added', 'report_exported',
   'settings_updated',
+  'assessment_aborted',
 ];
 
 function tone(action: string): Tone {
