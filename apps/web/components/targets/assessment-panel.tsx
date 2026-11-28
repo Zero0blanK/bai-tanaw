@@ -230,7 +230,8 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
     setStarting(true);
     try {
       const res = await api<{ runs: unknown[]; skipped: Array<{ tool: string; reason: string }> }>(`/targets/${targetId}/scans/all`, { method: 'POST', body });
-      if (res.data.skipped.length > 0) setNotice(`Skipped ${res.data.skipped.map((s) => s.tool.replace('_', ' ')).join(', ')}: outside the scope rules.`);
+      // Each skip carries its own reason (scope, or an option the server refuses), so show it as is.
+      if (res.data.skipped.length > 0) setNotice(`Skipped ${res.data.skipped.map((s) => `${s.tool.replace('_', ' ')} (${s.reason})`).join('; ')}.`);
       await reload();
       onChange();
     } catch (e) {
