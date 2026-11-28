@@ -1,6 +1,6 @@
 'use client';
 
-import { NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZapOptions, type NmapOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
+import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZapOptions, type NmapOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
 import { Field, Input, Select } from '@/components/ui/form';
 
 const TIMING_LABEL: Record<(typeof NMAP_TIMINGS)[number], string> = {
@@ -29,6 +29,14 @@ export function ToolOptionFields({ tools, idPrefix }: { tools: Array<'nmap' | 'z
             <input type="checkbox" name="nmap_version" defaultChecked />
             Detect service versions (-sV)
           </label>
+          <Field
+            label="Extra Nmap flags"
+            htmlFor={id('nmap-flags')}
+            className="sm:col-span-2"
+            hint={`Allowed: ${NMAP_ALLOWED_FLAGS.join(' ')}. --script takes categories only (${NMAP_SCRIPT_CATEGORIES.join(', ')}); intrusive, external, brute, dos and exploit scripts never run.`}
+          >
+            <Input id={id('nmap-flags')} name="nmap_flags" placeholder="--open --version-intensity 5 --script safe" autoComplete="off" spellCheck={false} />
+          </Field>
         </>
       )}
       {tools.includes('zap') && (
@@ -64,7 +72,12 @@ function wholeNumber(raw: FormDataEntryValue | null, label: string): number | un
 export function readToolOptions(form: FormData, tools: Array<'nmap' | 'zap'>): { nmap?: NmapOptionsInput; zap?: ZapOptionsInput } {
   const out: { nmap?: NmapOptionsInput; zap?: ZapOptionsInput } = {};
   if (tools.includes('nmap')) {
-    const parsed = NmapOptions.safeParse({ timing: form.get('nmap_timing') ?? undefined, version_detection: form.get('nmap_version') === 'on' });
+    const flags = String(form.get('nmap_flags') ?? '').trim();
+    const parsed = NmapOptions.safeParse({
+      timing: form.get('nmap_timing') ?? undefined,
+      version_detection: form.get('nmap_version') === 'on',
+      ...(flags ? { flags } : {}),
+    });
     if (!parsed.success) throw new Error(parsed.error.issues.map((i) => i.message).join('; '));
     out.nmap = parsed.data;
   }

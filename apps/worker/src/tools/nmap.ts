@@ -4,7 +4,7 @@
 // Runs with execFile and an argument array; host and ports are validated first.
 
 import { execFile } from 'node:child_process';
-import { isSafeNmapHost, isSafeNmapPorts, NMAP_TIMINGS, type ScanResultInput } from '@tanaw/shared';
+import { isSafeNmapHost, isSafeNmapPorts, NMAP_TIMINGS, parseNmapFlags, type ScanResultInput } from '@tanaw/shared';
 import { parseNmapXml } from '@tanaw/shared/node';
 import type { ToolOutput } from './http.js';
 
@@ -13,6 +13,8 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 export interface NmapRunOptions {
   timing?: string | undefined;
   versionDetection?: boolean | undefined;
+  /** User-typed extra flags; only allowlisted ones pass (parseNmapFlags). */
+  flags?: string | undefined;
 }
 
 const TIMINGS = new Set<string>(NMAP_TIMINGS);
@@ -23,8 +25,10 @@ export function buildNmapArgs(host: string, ports: string, options: NmapRunOptio
   const timing = options.timing ?? 'T3';
   // Stored params are re-checked here: only the known templates ever reach the command line.
   if (!TIMINGS.has(timing)) throw new Error('Refusing to run Nmap: invalid timing');
+  const extra = parseNmapFlags(options.flags ?? '');
+  if (!extra.ok) throw new Error(`Refusing to run Nmap: ${extra.error}`);
   // "--" ends option parsing, so the host can never be read as a flag.
-  return [...(options.versionDetection === false ? [] : ['-sV']), `-${timing}`, '-Pn', '--max-retries', '2', '-p', ports, '-oX', '-', '--', host];
+  return [...(options.versionDetection === false ? [] : ['-sV']), `-${timing}`, '-Pn', '--max-retries', '2', ...extra.args, '-p', ports, '-oX', '-', '--', host];
 }
 
 export type ExecFileFn = (

@@ -155,6 +155,12 @@ describe('Nmap', () => {
     ]);
     expect(() => buildNmapArgs('a.dev', '80', { timing: 'T5' })).toThrow(/timing/);
     expect(() => buildNmapArgs('a.dev', '80', { timing: 'T3 --script=vuln' })).toThrow(/timing/);
+    expect(buildNmapArgs('a.dev', '80', { flags: '--open --script safe' })).toEqual([
+      '-sV', '-T3', '-Pn', '--max-retries', '2', '--open',
+      '--script=(safe) and not external and not intrusive and not brute and not dos and not exploit and not malware',
+      '-p', '80', '-oX', '-', '--', 'a.dev',
+    ]);
+    expect(() => buildNmapArgs('a.dev', '80', { flags: '-oN /tmp/x' })).toThrow(/not allowed/);
   });
 
   it('wraps Nmap in docker run with its own host timeout, and refuses odd image names', () => {

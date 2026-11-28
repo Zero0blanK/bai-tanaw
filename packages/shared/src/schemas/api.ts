@@ -16,6 +16,7 @@ import {
   CLOUDFLARE_ACCOUNT_ID_RE,
 } from '../enums/index.js';
 import { isValidPortSpec, parseHttpUrl } from '../scope.js';
+import { NMAP_FLAGS_MAX_LENGTH, parseNmapFlags } from '../nmapFlags.js';
 
 export const uuid = (label: string) => z.uuid(`${label} must be a valid UUID`);
 
@@ -171,6 +172,16 @@ export const NmapOptions = z
     timing: z.enum(NMAP_TIMINGS).optional(),
     /** -sV: ask each open port what service and version it runs. */
     version_detection: z.boolean().optional(),
+    /** Extra flags from an allowlist (see parseNmapFlags). Stored as typed; the worker parses them again. */
+    flags: z
+      .string()
+      .trim()
+      .max(NMAP_FLAGS_MAX_LENGTH)
+      .superRefine((v, ctx) => {
+        const out = parseNmapFlags(v);
+        if (!out.ok) ctx.addIssue({ code: 'custom', message: out.error });
+      })
+      .optional(),
   })
   .strict();
 

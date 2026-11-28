@@ -62,6 +62,7 @@ async function runTool(
         timeoutMs: env.TOOL_TIMEOUT_MS,
         timing: params.nmap?.timing,
         versionDetection: params.nmap?.version_detection,
+        flags: params.nmap?.flags,
       });
       // Defence in depth: every host Nmap reports must be in scope too.
       await guard.assertAll(out.hosts.map((h) => ({ host: h.host, port: h.port })));
