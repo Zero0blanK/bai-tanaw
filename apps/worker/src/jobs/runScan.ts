@@ -11,6 +11,7 @@ import { prisma } from '../config/prisma.js';
 import { storage } from '../config/storage.js';
 import { createScopeGuard, ScopeBlockedError, type ScopeGuard } from '../lib/scope.js';
 import { summarizeResult } from '../lib/resultSummary.js';
+import { ScanAbortedError, watchAbort } from '../lib/abort.js';
 import { scanLog } from '../lib/scanLog.js';
 import { createToolFindings } from '../lib/toolFindings.js';
 import { runDnsLookup } from '../tools/dns.js';
@@ -45,6 +46,7 @@ async function runTool(
   guard: ScopeGuard,
   deps: ToolDeps,
   target: { base_url: string; scope_rules: Array<{ asset_type: string; value: string; in_scope: boolean }> },
+  signal: AbortSignal,
 ): Promise<ToolOutput<ScanResultInput>> {
   const onProgress = (msg: string) => void scanLog(scanId, 'info', msg);
   const limits = await runtime();
@@ -71,6 +73,7 @@ async function runTool(
         timing: params.nmap?.timing,
         versionDetection: params.nmap?.version_detection,
         onProgress,
+        signal,
         flags: params.nmap?.flags,
       });
       // Defence in depth: every host Nmap reports must be in scope too.
@@ -86,6 +89,7 @@ async function runTool(
         maxDepth: params.zap?.max_depth,
         excludeAddons: params.zap?.exclude_addons,
         onProgress,
+        signal,
         activeScan: env.ZAP_ACTIVE_SCAN_ENABLED && (params.zap?.active_scan ?? true),
         timeoutMs,
         allows: (r) => guard.allows(r),
@@ -141,8 +145,11 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
   if (!scan) throw new Error(`Scan ${scanId} not found`);
   if (scan.status === 'DONE' || scan.status === 'FAILED') return { status: 'SKIPPED' };
 
-  await prisma.scan.update({ where: { id: scan.id }, data: { status: 'RUNNING', started_at: new Date() } });
+  // Only a queued scan starts: one aborted while it waited stays as the API left it.
+  const started = await prisma.scan.updateMany({ where: { id: scan.id, status: { in: ['QUEUED', 'RUNNING'] } }, data: { status: 'RUNNING', started_at: new Date() } });
+  if (started.count === 0) return { status: 'SKIPPED' };
   await scanLog(scan.id, 'info', `Started ${scan.tool} on ${scan.target.base_url}`);
+  const abort = watchAbort(scan.id);
   const params = (scan.params ?? {}) as ScanParams;
   const guard = createScopeGuard(scan.target, scan.started_by, scan.id);
 
@@ -153,7 +160,8 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
     await guard.assertAll(requests);
     await scanLog(scan.id, 'info', 'Scope and test window checked');
 
-    const output = await runTool(scan.tool, params, scan.id, guard, deps, scan.target);
+    const output = await runTool(scan.tool, params, scan.id, guard, deps, scan.target, abort.signal);
+    if (abort.signal.aborted) throw new ScanAbortedError();
     const rawKey = output.raw ? await storage.put(storageKeys.scanRaw(scan.target.id, scan.id, output.raw.ext), output.raw.content) : null;
 
     const findings = await prisma.$transaction(async (tx) => {
@@ -166,8 +174,9 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
         { id: scan.id, tool: scan.tool, target_id: scan.target.id, target_base_url: scan.target.base_url, actor_id: scan.started_by },
         rows,
       );
-      await tx.scan.update({
-        where: { id: scan.id },
+      // Saved only if the scan is still running: an abort that landed meanwhile rolls the results back.
+      const saved = await tx.scan.updateMany({
+        where: { id: scan.id, status: 'RUNNING' },
         data: {
           status: 'DONE',
           finished_at: new Date(),
@@ -176,6 +185,7 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
           ...(output.params ? { params: { ...params, ...output.params } as Prisma.InputJsonValue } : {}),
         },
       });
+      if (saved.count === 0) throw new ScanAbortedError();
       return created;
     });
     logger.info('Scan finished', { scan_id: scan.id, tool: scan.tool, results: output.results.length, findings: findings.created });
@@ -191,10 +201,17 @@ export async function runScan(scanId: string, deps: ToolDeps = defaultDeps): Pro
       scan: { id: scan.id, tool: scan.tool, target_id: scan.target.id, actor_id: scan.started_by },
     };
   } catch (error) {
+    if (error instanceof ScanAbortedError || abort.signal.aborted) {
+      // The API already marked the scan aborted; keep its message.
+      await scanLog(scan.id, 'warn', 'Stopped: the assessment was aborted');
+      return { status: 'FAILED', error: 'Aborted' };
+    }
     const message = (error instanceof ScopeBlockedError ? error.message : (error as Error).message ?? String(error)).slice(0, 1000);
-    await prisma.scan.update({ where: { id: scan.id }, data: { status: 'FAILED', error: message, finished_at: new Date() } });
+    await prisma.scan.updateMany({ where: { id: scan.id, status: 'RUNNING' }, data: { status: 'FAILED', error: message, finished_at: new Date() } });
     logger.warn('Scan failed', { scan_id: scan.id, tool: scan.tool, error: message });
     await scanLog(scan.id, 'error', `Failed: ${message}`);
     return { status: 'FAILED', error: message };
+  } finally {
+    abort.stop();
   }
 }

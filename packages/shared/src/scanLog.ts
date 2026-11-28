@@ -17,6 +17,9 @@ export interface ScanLogEntry {
 
 export const scanLogKey = (scanId: string) => `tanaw:scan-log:${scanId}`;
 export const scanLogSeqKey = (scanId: string) => `tanaw:scan-log-seq:${scanId}`;
+/** Set by the API when a user aborts a run; the worker stops that scan's tool when it sees it. */
+export const scanAbortKey = (scanId: string) => `tanaw:scan-abort:${scanId}`;
+export const SCAN_ABORT_TTL_SECONDS = 3600;
 
 /** Parses one stored line; anything malformed is dropped rather than shown. */
 export function parseScanLogEntry(raw: string): ScanLogEntry | null {

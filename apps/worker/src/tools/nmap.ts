@@ -4,6 +4,7 @@
 // Runs with execFile and an argument array; host and ports are validated first.
 
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { isSafeNmapHost, isSafeNmapPorts, NMAP_TIMINGS, parseNmapFlags, type ScanResultInput } from '@tanaw/shared';
 import { parseNmapXml } from '@tanaw/shared/node';
 import type { Progress, ToolOutput } from './http.js';
@@ -34,7 +35,7 @@ export function buildNmapArgs(host: string, ports: string, options: NmapRunOptio
 export type ExecFileFn = (
   file: string,
   args: string[],
-  options: { timeout: number; maxBuffer: number; windowsHide: boolean; onStdout?: ((chunk: string) => void) | undefined },
+  options: { timeout: number; maxBuffer: number; windowsHide: boolean; onStdout?: ((chunk: string) => void) | undefined; signal?: AbortSignal | undefined },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const defaultExec: ExecFileFn = (file, args, options) =>
@@ -42,6 +43,10 @@ const defaultExec: ExecFileFn = (file, args, options) =>
     const { onStdout, ...execOptions } = options;
     const child = execFile(file, args, { ...execOptions, encoding: 'utf8' }, (error, stdout, stderr) => {
       if (error) {
+        if (options.signal?.aborted) {
+          reject(new Error('Nmap was aborted'));
+          return;
+        }
         const reason = error.killed ? `Nmap timed out after ${options.timeout} ms` : `Nmap failed: ${stderr.trim() || error.message}`;
         reject(new Error(reason.slice(0, 500)));
         return;
@@ -85,31 +90,46 @@ export function nmapProgressReader(onProgress: (msg: string) => void): (chunk: s
  * Wraps the Nmap arguments in `docker run`. Killing the docker client on timeout does not stop the container, so
  * Nmap also gets its own --host-timeout and ends by itself. The image must already be built (--pull never).
  */
-export function dockerNmapCommand(image: string, args: string[], timeoutMs: number): { file: string; args: string[] } {
+export function dockerNmapCommand(image: string, args: string[], timeoutMs: number, name?: string): { file: string; args: string[] } {
   if (!/^[a-z0-9][a-z0-9._/:-]{0,199}$/.test(image)) throw new Error('Refusing to run Nmap: invalid Docker image name');
   const seconds = Math.max(1, Math.floor(timeoutMs / 1000) - 5);
   return {
     file: 'docker',
     // host.docker.internal lets the container reach a target running on this computer.
-    args: ['run', '--rm', '--pull', 'never', '--add-host', 'host.docker.internal:host-gateway', image, '--host-timeout', `${seconds}s`, ...args],
+    args: ['run', '--rm', '--pull', 'never', ...(name ? ['--name', name] : []), '--add-host', 'host.docker.internal:host-gateway', image, '--host-timeout', `${seconds}s`, ...args],
   };
 }
 
 export async function runNmap(
   host: string,
   ports: string,
-  options: { bin: string; timeoutMs: number; dockerImage?: string | undefined; exec?: ExecFileFn; onProgress?: Progress } & NmapRunOptions,
+  options: {
+    bin: string;
+    timeoutMs: number;
+    dockerImage?: string | undefined;
+    exec?: ExecFileFn;
+    onProgress?: Progress;
+    /** Aborting kills Nmap, and removes its container in Docker mode. */
+    signal?: AbortSignal | undefined;
+  } & NmapRunOptions,
 ): Promise<ToolOutput<ScanResultInput> & { hosts: Array<{ host: string; port?: number | undefined }> }> {
   // --stats-every makes Nmap write progress into its XML every 5 s, which the live log reads as it streams.
   const nmapArgs = [...(options.onProgress ? ['--stats-every', '5s'] : []), ...buildNmapArgs(host, ports, options)];
-  const { file, args } = options.dockerImage ? dockerNmapCommand(options.dockerImage, nmapArgs, options.timeoutMs) : { file: options.bin, args: nmapArgs };
+  // A named container can be removed on abort; killing the docker client alone would leave it running.
+  const container = options.dockerImage ? `tanaw-nmap-${randomUUID()}` : undefined;
+  const { file, args } = options.dockerImage ? dockerNmapCommand(options.dockerImage, nmapArgs, options.timeoutMs, container) : { file: options.bin, args: nmapArgs };
+  const removeContainer = () => {
+    if (container) execFile('docker', ['rm', '-f', container], { timeout: 30_000, windowsHide: true }, () => undefined);
+  };
+  options.signal?.addEventListener('abort', removeContainer, { once: true });
   options.onProgress?.(`Running nmap ${nmapArgs.join(' ')}${options.dockerImage ? ` (in Docker: ${options.dockerImage})` : ''}`);
   const { stdout } = await (options.exec ?? defaultExec)(file, args, {
     timeout: options.timeoutMs,
     maxBuffer: MAX_OUTPUT_BYTES,
     windowsHide: true,
     onStdout: options.onProgress ? nmapProgressReader(options.onProgress) : undefined,
-  });
+    signal: options.signal,
+  }).finally(() => options.signal?.removeEventListener('abort', removeContainer));
   const report = parseNmapXml(stdout);
   return { results: report.results, hosts: report.hosts, raw: { ext: 'xml', content: stdout } };
 }

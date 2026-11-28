@@ -44,6 +44,8 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
   const job = await prisma.job.findUnique({ where: { id: jobId } });
   if (!job) throw new Error(`Job ${jobId} not found`);
   if (job.status === 'COMPLETED') return { status: 'COMPLETED' };
+  // Aborted (or closed by recovery) before it ran: nothing to do.
+  if (job.status === 'FAILED') return { status: 'FAILED' };
 
   await prisma.job.update({
     where: { id: job.id },
@@ -70,8 +72,8 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
           outcome.status === 'DONE'
             ? { results: outcome.results ?? 0, findings_created: outcome.findings_created ?? 0, finding_ids: outcome.finding_ids ?? [], duplicates: outcome.duplicates ?? 0, ai }
             : undefined;
-        await prisma.job.update({
-          where: { id: job.id },
+        await prisma.job.updateMany({
+          where: { id: job.id, status: { in: ['ACTIVE', 'WAITING'] } },
           data: {
             status: failed ? 'FAILED' : 'COMPLETED',
             failed_reason: outcome.error ?? null,
@@ -91,8 +93,8 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
           job.type === 'INTERPRET'
             ? await runInterpret(job.ref_id, job.created_by, ctx.askJson)
             : await runRemediate(job.ref_id, job.created_by, ctx.askJson);
-        await prisma.job.update({
-          where: { id: job.id },
+        await prisma.job.updateMany({
+          where: { id: job.id, status: { in: ['ACTIVE', 'WAITING'] } },
           data: { status: 'COMPLETED', failed_reason: null, result: result as unknown as Prisma.InputJsonValue, finished_at: new Date() },
         });
         if (job.type === 'INTERPRET') {
@@ -111,8 +113,8 @@ async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: 
     const message = ((error as Error).message ?? String(error)).slice(0, 1000);
     const retryable = isRetryable(error);
     const final = !retryable || ctx.attempt >= ctx.maxAttempts;
-    await prisma.job.update({
-      where: { id: job.id },
+    await prisma.job.updateMany({
+      where: { id: job.id, status: { in: ['ACTIVE', 'WAITING'] } },
       data: { status: final ? 'FAILED' : 'WAITING', failed_reason: message, ...(final ? { finished_at: new Date() } : {}) },
     });
     logger.error('Job errored', { job_id: job.id, type: job.type, attempt: ctx.attempt, final, error: message });

@@ -26,6 +26,8 @@ export interface ZapOptions {
   pollMs?: number;
   /** Receives short progress lines for the live log. */
   onProgress?: Progress;
+  /** Aborting stops the run at its next check and stops the daemon's spider and active scan. */
+  signal?: AbortSignal | undefined;
 }
 
 type Params = Record<string, string | number | boolean>;
@@ -86,8 +88,12 @@ export async function stopAllZapScans(apiUrl: string, apiKey: string | undefined
   await zap.json('spider', 'action', 'stopAllScans');
 }
 
+/** The signal of the scan being waited on (set per run; ZAP runs are serialized, so there is one at a time). */
+let currentSignal: AbortSignal | undefined;
+
 async function waitFor(check: () => Promise<boolean>, deadline: number, pollMs: number, what: string) {
   while (!(await check())) {
+    if (currentSignal?.aborted) throw new Error('ZAP scan was aborted');
     if (Date.now() > deadline) throw new Error(`ZAP ${what} did not finish in time`);
     await sleep(pollMs);
   }
@@ -212,6 +218,7 @@ export function runZap(url: string, contextName: string, options: ZapOptions): P
 
     // Switch off the excluded add-ons' rules, and always switch them back on: the daemon is shared.
     const switchedOff = { pscan: [] as string[], ascan: [] as string[] };
+    currentSignal = options.signal;
     try {
       if (options.excludeAddons && options.excludeAddons.length > 0) {
         const excluded = new Set(options.excludeAddons);
@@ -227,6 +234,12 @@ export function runZap(url: string, contextName: string, options: ZapOptions): P
       }
       return await scanOnce(zap, url, contextName, options, pollMs, deadline);
     } finally {
+      currentSignal = undefined;
+      if (options.signal?.aborted) {
+        options.onProgress?.('Stopping ZAP (aborted)');
+        await zap.json('ascan', 'action', 'stopAllScans').catch(() => undefined);
+        await zap.json('spider', 'action', 'stopAllScans').catch(() => undefined);
+      }
       // A failed restore must not replace the scan's own result or error, so it is logged instead of thrown.
       for (const component of ['pscan', 'ascan'] as const) {
         const ids = switchedOff[component];

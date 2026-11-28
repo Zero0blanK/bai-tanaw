@@ -127,6 +127,38 @@ describe.skipIf(!hasTestDb)('processJob (tool scans)', () => {
     expect((await storage.get(stored.raw_output_path ?? '')).toString()).toBe(xml);
   });
 
+  it('keeps an abort that lands while the tool runs: no results saved, the abort message kept', async () => {
+    const { scan, job } = await queueScan({ host: 'localhost', ports: '8787' }, 'NMAP', 'http://localhost:8787');
+    const notUsed = () => Promise.reject(new Error('not used'));
+    await processJob(job.id, {
+      attempt: 1,
+      maxAttempts: 1,
+      tools: {
+        httpCheck: notUsed,
+        dns: notUsed,
+        openapi: notUsed,
+        openapiDiscover: notUsed,
+        zap: notUsed,
+        nmap: async () => {
+          // What the API does on abort, while Nmap is still running.
+          await prisma.scan.update({ where: { id: scan.id }, data: { status: 'FAILED', error: 'Aborted by Assessor' } });
+          await prisma.job.update({ where: { id: job.id }, data: { status: 'FAILED', failed_reason: 'Aborted by Assessor' } });
+          return {
+            results: [{ type: 'PORT', data: { host: 'localhost', addresses: ['127.0.0.1'], protocol: 'tcp', port: 8787, state: 'open', reason: null } }],
+            hosts: [{ host: 'localhost', port: 8787 }],
+          };
+        },
+      },
+    });
+    const stored = await prisma.scan.findUniqueOrThrow({ where: { id: scan.id }, include: { results: true } });
+    expect(stored).toMatchObject({ status: 'FAILED', error: 'Aborted by Assessor' });
+    expect(stored.results).toHaveLength(0);
+    expect(await prisma.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: 'FAILED', failed_reason: 'Aborted by Assessor' });
+
+    // A job aborted before it started is skipped.
+    expect(await processJob(job.id, { attempt: 1, maxAttempts: 1 })).toEqual({ status: 'FAILED' });
+  });
+
   it('fails the scan when Nmap reports a host outside scope', async () => {
     const { scan, job } = await queueScan({ host: 'localhost', ports: '8787' }, 'NMAP', 'http://localhost:8787');
     const notUsed = () => Promise.reject(new Error('not used'));

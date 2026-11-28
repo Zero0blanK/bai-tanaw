@@ -11,6 +11,7 @@ import { processJob } from './jobs/processJob.js';
 import { runtime } from './config/runtime.js';
 import { closeAssessmentEmail } from './lib/assessmentEmail.js';
 import { failOrphanedJob, recoverOrphanedJobs } from './lib/recovery.js';
+import { closeAbort } from './lib/abort.js';
 import { closeScanLog } from './lib/scanLog.js';
 import { closeQueue } from './lib/queue.js';
 
@@ -80,6 +81,7 @@ async function shutdown(signal: string): Promise<void> {
   await closeQueue();
   await closeAssessmentEmail();
   await closeScanLog();
+  await closeAbort();
   await connection.quit();
   await prisma.$disconnect();
   process.exit(0);
