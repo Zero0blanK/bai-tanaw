@@ -1,8 +1,8 @@
 'use client';
 
 import { AI_DEFAULT_MODELS, AI_PROVIDERS, AiSettingsBody, aiProviderNeedsKey, type AiProvider } from '@tanaw/shared';
-import { KeyRound, Lock, PlugZap } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { Download, ExternalLink, KeyRound, Lock, PlugZap, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/shared/auth-provider';
 import { PageHeader } from '@/components/shared/page';
 import { Badge } from '@/components/ui/badge';
@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Alert, Spinner } from '@/components/ui/feedback';
 import { useConfirm } from '@/components/ui/confirm';
-import { Field, Input, Select } from '@/components/ui/form';
+import { Field, Input, SearchInput, Select } from '@/components/ui/form';
+import { Table, Td, Th } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { useApi } from '@/hooks/useApi';
 import { api, errorMessage } from '@/lib/api';
@@ -217,6 +218,143 @@ function AiSettingsCard() {
   );
 }
 
+interface ZapAddon {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  status: string;
+  installed: boolean;
+  mandatory: boolean;
+  info_url: string | null;
+}
+
+const MATURITY_TONE: Record<string, 'green' | 'amber' | 'orange'> = { release: 'green', beta: 'amber', alpha: 'orange' };
+
+/** Add-ons from the ZAP marketplace. ZAP downloads them itself; installed ones apply to the next ZAP scan. */
+function ZapAddonsCard() {
+  const addons = useApi<ZapAddon[]>('/settings/zap/addons');
+  const [search, setSearch] = useState('');
+  const [installedOnly, setInstalledOnly] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const confirm = useConfirm();
+  const toast = useToast();
+
+  const rows = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return (addons.data ?? []).filter(
+      (a) => (!installedOnly || a.installed) && (!needle || a.name.toLowerCase().includes(needle) || a.id.toLowerCase().includes(needle) || a.description.toLowerCase().includes(needle)),
+    );
+  }, [addons.data, search, installedOnly]);
+  const installedCount = addons.data?.filter((a) => a.installed).length ?? 0;
+
+  async function change(addon: ZapAddon, install: boolean) {
+    if (!install) {
+      const ok = await confirm({
+        title: `Remove ${addon.name}?`,
+        body: 'ZAP stops using its rules from the next scan. You can install it again from the marketplace.',
+        confirmLabel: 'Remove add-on',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    setBusyId(addon.id);
+    setError(null);
+    try {
+      await api(`/settings/zap/addons/${encodeURIComponent(addon.id)}`, { method: install ? 'POST' : 'DELETE' });
+      toast({ title: install ? 'Add-on installed' : 'Add-on removed', body: `${addon.name}. It applies from the next ZAP scan.` });
+      await addons.reload();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <Card className="mt-8">
+      <CardHeader
+        title="ZAP add-ons"
+        description="Extra scan rules and tools from the ZAP marketplace. Alpha and beta add-ons find more, with more false positives."
+        actions={addons.data && <Badge tone="slate">{installedCount} installed</Badge>}
+      />
+      <div className="flex flex-wrap items-center gap-4 border-b border-ink-100 px-5 py-3">
+        <SearchInput label="Search add-ons" placeholder="Search by name or id" value={search} onChange={(e) => setSearch(e.target.value)} className="min-w-[16rem] flex-1 sm:max-w-sm" />
+        <label className="flex items-center gap-2 text-sm text-ink-700">
+          <input type="checkbox" checked={installedOnly} onChange={(e) => setInstalledOnly(e.target.checked)} />
+          Installed only
+        </label>
+      </div>
+      {addons.loading && !addons.data && (
+        <CardBody>
+          <Spinner />
+        </CardBody>
+      )}
+      {(addons.error || error) && (
+        <CardBody>
+          <Alert kind="error">{error ?? addons.error}</Alert>
+        </CardBody>
+      )}
+      {addons.data && rows.length === 0 && (
+        <CardBody>
+          <p className="text-sm text-ink-500">No add-ons match.</p>
+        </CardBody>
+      )}
+      {rows.length > 0 && (
+        <div className="max-h-[32rem] overflow-y-auto">
+          <Table>
+            <thead>
+              <tr>
+                <Th>Add-on</Th>
+                <Th>Maturity</Th>
+                <Th>Version</Th>
+                <Th className="text-right">Action</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id}>
+                  <Td>
+                    <span className="flex items-center gap-1.5 font-semibold text-ink-900">
+                      {a.name}
+                      {a.info_url && (
+                        <a href={a.info_url} target="_blank" rel="noopener noreferrer" className="text-ink-400 hover:text-ink-900" aria-label={`${a.name} documentation`}>
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                        </a>
+                      )}
+                    </span>
+                    <span className="mt-0.5 block max-w-xl text-xs text-ink-500">{a.description}</span>
+                  </Td>
+                  <Td>{a.status && <Badge tone={MATURITY_TONE[a.status] ?? 'slate'}>{a.status}</Badge>}</Td>
+                  <Td className="tabular-nums text-ink-600">{a.version}</Td>
+                  <Td className="text-right">
+                    {a.installed ? (
+                      a.mandatory ? (
+                        <span className="text-xs text-ink-500">Built in</span>
+                      ) : (
+                        <Button size="sm" variant="danger" onClick={() => void change(a, false)} loading={busyId === a.id} disabled={busyId !== null}>
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                          Remove
+                        </Button>
+                      )
+                    ) : (
+                      <Button size="sm" variant="secondary" onClick={() => void change(a, true)} loading={busyId === a.id} disabled={busyId !== null}>
+                        <Download className="h-4 w-4" aria-hidden />
+                        Install
+                      </Button>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function SettingsPage() {
   const { can } = useAuth();
   if (!can('ADMIN')) return <Alert kind="error">Only admins can change settings.</Alert>;
@@ -224,6 +362,7 @@ export default function SettingsPage() {
     <>
       <PageHeader title="Settings" description="Platform settings. Changes are recorded in the audit log." />
       <AiSettingsCard />
+      <ZapAddonsCard />
     </>
   );
 }
