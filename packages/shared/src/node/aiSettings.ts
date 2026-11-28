@@ -2,7 +2,7 @@
 // decide whether AI is usable. Both apps call this, so they agree on "configured".
 
 import { z } from 'zod';
-import { AI_DEFAULT_MODELS, AI_PROVIDERS, aiProviderNeedsKey, type AiProvider } from '../enums/index.js';
+import { AI_DEFAULT_MODELS, AI_PROVIDERS, aiProviderNeedsAccount, aiProviderNeedsKey, CLOUDFLARE_ACCOUNT_ID_RE, type AiProvider } from '../enums/index.js';
 import { decryptSecret, encryptSecret, SecretDecryptError } from './secretBox.js';
 
 export const AI_SETTINGS_KEY = 'ai';
@@ -12,6 +12,7 @@ export const AI_KEY_PURPOSE = 'settings.ai.api_key';
 const StoredValue = z.object({
   provider: z.enum(AI_PROVIDERS),
   model: z.string().min(1),
+  account_id: z.string().regex(CLOUDFLARE_ACCOUNT_ID_RE).optional(),
 });
 
 export interface AiSettingsRow {
@@ -22,6 +23,8 @@ export interface AiSettingsRow {
 export interface ResolvedAiSettings {
   provider: AiProvider;
   model: string;
+  /** Cloudflare account id; null for other providers. */
+  accountId: string | null;
   /** Decrypted key, only inside the process that needs it. Never log or return it. */
   apiKey: string | null;
   /** True when the provider can be called (has a key, or needs none). */
@@ -36,6 +39,7 @@ export function resolveAiSettings(row: AiSettingsRow | null, masterKey: string):
   const parsed = StoredValue.safeParse(row?.value);
   const provider = parsed.success ? parsed.data.provider : DEFAULT_AI_PROVIDER;
   const model = parsed.success ? parsed.data.model : AI_DEFAULT_MODELS[provider];
+  const accountId = aiProviderNeedsAccount(provider) && parsed.success ? (parsed.data.account_id ?? null) : null;
 
   let apiKey: string | null = null;
   let problem: string | null = null;
@@ -50,7 +54,10 @@ export function resolveAiSettings(row: AiSettingsRow | null, masterKey: string):
   if (!problem && aiProviderNeedsKey(provider) && !apiKey) {
     problem = 'No API key yet. An admin can add one in Settings.';
   }
-  return { provider, model, apiKey: aiProviderNeedsKey(provider) ? apiKey : null, configured: problem === null, problem };
+  if (!problem && aiProviderNeedsAccount(provider) && !accountId) {
+    problem = 'No Cloudflare account id yet. An admin can add it in Settings.';
+  }
+  return { provider, model, accountId, apiKey: aiProviderNeedsKey(provider) ? apiKey : null, configured: problem === null, problem };
 }
 
 export function encryptAiKey(apiKey: string, masterKey: string): string {

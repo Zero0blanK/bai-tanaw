@@ -1,4 +1,5 @@
-// One entry point for both AI features. OpenRouter or OpenAI (Structured Outputs, strict JSON schema), or Ollama.
+// One entry point for both AI features. OpenRouter, OpenAI or Cloudflare Workers AI (Structured Outputs, strict JSON
+// schema), or Ollama.
 // The provider, model and API key come from Settings (app_settings; the key is stored encrypted and decrypted only
 // here, per job). The AI is read-only: it gets data and returns JSON, it has no tools.
 
@@ -38,6 +39,8 @@ export interface AskJsonResult<T> {
 export interface ProviderConfig {
   provider: AiProvider;
   model: string;
+  /** Cloudflare account id, part of its API URL. */
+  accountId?: string | null | undefined;
   /** Decrypted key; never logged. */
   apiKey?: string | null | undefined;
   /** Why the settings aren't usable, if they aren't. */
@@ -54,6 +57,7 @@ export async function loadProviderConfig(): Promise<ProviderConfig> {
   return {
     provider: resolved.provider,
     model: resolved.model,
+    accountId: resolved.accountId,
     apiKey: resolved.apiKey,
     problem: resolved.problem,
     ollamaUrl: env.OLLAMA_URL,
@@ -74,22 +78,34 @@ interface RawReply {
   tokensOut: number | null;
 }
 
-const CHAT_ENDPOINTS = {
-  openai: { url: 'https://api.openai.com/v1/chat/completions', label: 'OpenAI' },
-  openrouter: { url: 'https://openrouter.ai/api/v1/chat/completions', label: 'OpenRouter' },
-} as const;
+type ChatProvider = 'openai' | 'openrouter' | 'cloudflare';
 
-/** OpenAI and OpenRouter share the Chat Completions format. */
+function chatEndpoint(cfg: ProviderConfig, provider: ChatProvider): { url: string; label: string } {
+  switch (provider) {
+    case 'openai':
+      return { url: 'https://api.openai.com/v1/chat/completions', label: 'OpenAI' };
+    case 'openrouter':
+      return { url: 'https://openrouter.ai/api/v1/chat/completions', label: 'OpenRouter' };
+    case 'cloudflare':
+      // Workers AI's OpenAI-compatible endpoint.
+      if (!cfg.accountId) throw new AiNotConfiguredError(cfg.problem ?? 'No Cloudflare account id yet. An admin can add it in Settings.');
+      return { url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.accountId)}/ai/v1/chat/completions`, label: 'Cloudflare' };
+    default:
+      throw new AiNotConfiguredError(`Unknown AI provider ${String(provider)}`);
+  }
+}
+
+/** OpenAI, OpenRouter and Cloudflare share the Chat Completions format. */
 async function callChatCompletions(
   cfg: ProviderConfig,
-  provider: 'openai' | 'openrouter',
+  provider: ChatProvider,
   system: string,
   user: string,
   name: string,
   jsonSchema: Record<string, unknown>,
 ): Promise<RawReply> {
   if (!cfg.apiKey) throw new AiNotConfiguredError(cfg.problem ?? undefined);
-  const { url, label } = CHAT_ENDPOINTS[provider];
+  const { url, label } = chatEndpoint(cfg, provider);
   const model = cfg.model;
   const res = await (cfg.fetchImpl ?? fetch)(url, {
     method: 'POST',

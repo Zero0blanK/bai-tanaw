@@ -72,6 +72,28 @@ describe.skipIf(!hasTestDb)('AI settings', () => {
     for (const body of bad) expect((await as(request(app).put('/api/settings/ai')).send(body)).status).toBe(400);
   });
 
+  it('saves Cloudflare with its account id, keeps the id on later saves, and tests the account URL', async () => {
+    const account = '0123456789ABCDEF0123456789ABCDEF';
+    const model = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+    expect((await as(request(app).put('/api/settings/ai')).send({ provider: 'cloudflare', model, api_key: KEY })).status).toBe(400);
+    expect((await as(request(app).put('/api/settings/ai')).send({ provider: 'cloudflare', model, api_key: KEY, account_id: 'not-an-id' })).status).toBe(400);
+
+    const saved = await as(request(app).put('/api/settings/ai')).send({ provider: 'cloudflare', model, api_key: KEY, account_id: account });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ provider: 'cloudflare', account_id: account.toLowerCase(), configured: true });
+
+    const kept = await as(request(app).put('/api/settings/ai')).send({ provider: 'cloudflare', model: '@cf/qwen/qwen3-30b-a3b-fp8' });
+    expect(kept.body.data).toMatchObject({ account_id: account.toLowerCase(), key_stored: true });
+
+    const urls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      urls.push(String(url));
+      return Response.json({ success: true, result: [] });
+    });
+    expect((await as(request(app).post('/api/settings/ai/test'))).body.data).toMatchObject({ ok: true, detail: 'Cloudflare accepted the key.' });
+    expect(urls).toEqual([`https://api.cloudflare.com/client/v4/accounts/${account.toLowerCase()}/ai/models/search?per_page=1`]);
+  });
+
   it('is admin-only', async () => {
     const assessor = await createUser('ASSESSOR');
     const token = (await login(app, assessor.email)).token;

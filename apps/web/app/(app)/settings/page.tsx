@@ -1,6 +1,6 @@
 'use client';
 
-import { AI_DEFAULT_MODELS, AI_PROVIDERS, AiSettingsBody, aiProviderNeedsKey, type AiProvider } from '@tanaw/shared';
+import { AI_DEFAULT_MODELS, AI_PROVIDERS, AiSettingsBody, aiProviderNeedsAccount, aiProviderNeedsKey, type AiProvider } from '@tanaw/shared';
 import { Download, ExternalLink, KeyRound, Lock, PlugZap, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/shared/auth-provider';
@@ -20,6 +20,7 @@ import { formatDateTime } from '@/lib/utils';
 interface AiSettings {
   provider: AiProvider;
   model: string;
+  account_id: string | null;
   needs_key: boolean;
   key_stored: boolean;
   key_hint: string | null;
@@ -32,18 +33,21 @@ interface AiSettings {
 const PROVIDER_LABEL: Record<AiProvider, string> = {
   openrouter: 'OpenRouter',
   openai: 'OpenAI',
+  cloudflare: 'Cloudflare Workers AI',
   ollama: 'Ollama (local)',
 };
 
 const MODEL_HINT: Record<AiProvider, string> = {
   openrouter: 'An OpenRouter model id that supports structured outputs, e.g. openai/gpt-4.1-mini.',
   openai: 'An OpenAI model id, e.g. gpt-4.1-mini.',
+  cloudflare: 'A Workers AI model that supports JSON mode, e.g. @cf/meta/llama-3.3-70b-instruct-fp8-fast.',
   ollama: 'A model pulled into Ollama, e.g. llama3.1:8b. The worker reaches Ollama at OLLAMA_URL.',
 };
 
 const KEY_PLACEHOLDER: Record<AiProvider, string> = {
   openrouter: 'sk-or-v1-…',
   openai: 'sk-…',
+  cloudflare: 'Cloudflare API token with Workers AI permission',
   ollama: '',
 };
 
@@ -52,6 +56,7 @@ function AiSettingsCard() {
   const [provider, setProvider] = useState<AiProvider>('openrouter');
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [accountId, setAccountId] = useState('');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +69,7 @@ function AiSettingsCard() {
     if (!current) return;
     setProvider(current.provider);
     setModel(current.model);
+    setAccountId(current.account_id ?? '');
   }, [current]);
 
   async function save(body: unknown, message: string) {
@@ -92,7 +98,12 @@ function AiSettingsCard() {
     event.preventDefault();
     const key = apiKey.trim();
     void save(
-      { provider, model: model.trim() || AI_DEFAULT_MODELS[provider], ...(key ? { api_key: key } : {}) },
+      {
+        provider,
+        model: model.trim() || AI_DEFAULT_MODELS[provider],
+        ...(key ? { api_key: key } : {}),
+        ...(aiProviderNeedsAccount(provider) && accountId.trim() ? { account_id: accountId.trim() } : {}),
+      },
       key ? 'The key was encrypted and stored. It will not be shown again.' : 'Provider and model updated.',
     );
   }
@@ -160,9 +171,14 @@ function AiSettingsCard() {
           <Field label="Model" htmlFor="ai-model" hint={MODEL_HINT[provider]}>
             <Input id="ai-model" value={model} onChange={(e) => setModel(e.target.value)} autoComplete="off" spellCheck={false} />
           </Field>
+          {aiProviderNeedsAccount(provider) && (
+            <Field label="Account ID" htmlFor="ai-account" hint="The 32-character id on the right of the Cloudflare dashboard (Workers AI → Use REST API).">
+              <Input id="ai-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="0123456789abcdef0123456789abcdef" autoComplete="off" spellCheck={false} />
+            </Field>
+          )}
           {needsKey && (
             <Field
-              label="API key"
+              label={provider === 'cloudflare' ? 'API token' : 'API key'}
               htmlFor="ai-key"
               hint={
                 current?.key_stored

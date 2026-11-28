@@ -53,14 +53,19 @@ export const AI_TASKS = ['INTERPRET', 'REMEDIATE'] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
 /** Where AI calls go. OpenRouter and OpenAI need an API key (entered in Settings, stored encrypted); Ollama doesn't. */
-export const AI_PROVIDERS = ['openrouter', 'openai', 'ollama'] as const;
+export const AI_PROVIDERS = ['openrouter', 'openai', 'cloudflare', 'ollama'] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 export const AI_DEFAULT_MODELS: Record<AiProvider, string> = {
   openrouter: 'openai/gpt-4.1-mini',
   openai: 'gpt-4.1-mini',
+  // Workers AI model that supports JSON mode (response_format json_schema).
+  cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   ollama: 'llama3.1:8b',
 };
 export const aiProviderNeedsKey = (provider: AiProvider): boolean => provider !== 'ollama';
+/** Cloudflare Workers AI calls are scoped to an account: its 32-character hex id. */
+export const aiProviderNeedsAccount = (provider: AiProvider): boolean => provider === 'cloudflare';
+export const CLOUDFLARE_ACCOUNT_ID_RE = /^[a-f0-9]{32}$/;
 
 export const AI_CONFIDENCE = ['LOW', 'MEDIUM', 'HIGH'] as const;
 export type AiConfidence = (typeof AI_CONFIDENCE)[number];

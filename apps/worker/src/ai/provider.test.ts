@@ -62,6 +62,16 @@ describe('askJson', () => {
   const ask = (c: ProviderConfig) =>
     askJson({ task: 'interpret', system: 'SYSTEM', untrusted: 'r1 HEADER {}', schema: InterpretSchema, jsonSchema: InterpretJsonSchema }, c);
 
+  it('calls Cloudflare Workers AI on the account URL with the token', async () => {
+    const { fetchImpl, requests } = openai({ choices: [{ message: { content: '{"findings":[]}' } }] });
+    const account = '0123456789abcdef0123456789abcdef';
+    await ask(cfg({ provider: 'cloudflare', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', accountId: account, fetchImpl }));
+    expect(requests[0]?.url).toBe(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`);
+    expect(requests[0]?.headers.get('authorization')).toBe('Bearer sk-test-key-not-real-000000');
+    expect(requests[0]?.body).toMatchObject({ model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', response_format: { type: 'json_schema' } });
+    await expect(ask(cfg({ provider: 'cloudflare', accountId: null, fetchImpl }))).rejects.toBeInstanceOf(AiNotConfiguredError);
+  });
+
   it('calls OpenAI with a strict JSON schema and validates the reply', async () => {
     const { fetchImpl, requests } = openai({
       model: 'gpt-4.1-mini-2025',

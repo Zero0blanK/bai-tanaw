@@ -2,16 +2,19 @@
 // The key is encrypted before it reaches the database (AES-256-GCM, scrypt-derived key, see secretBox) and is
 // write-only: no endpoint ever returns it, only whether one is stored and its last 4 characters.
 
-import { AI_DEFAULT_MODELS, aiProviderNeedsKey, type AiSettingsInput } from '@tanaw/shared';
+import { AI_DEFAULT_MODELS, aiProviderNeedsAccount, aiProviderNeedsKey, type AiSettingsInput } from '@tanaw/shared';
 import { AI_SETTINGS_KEY, encryptAiKey, resolveAiSettings, secretHint, type ResolvedAiSettings } from '@tanaw/shared/node';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { BadRequestError } from '../utils/errors.js';
 import { settingRepository } from '../repositories/setting.repository.js';
 import { auditService, type Actor } from './audit.service.js';
 
 export interface AiSettingsView {
   provider: ResolvedAiSettings['provider'];
   model: string;
+  /** Cloudflare only. */
+  account_id: string | null;
   needs_key: boolean;
   key_stored: boolean;
   key_hint: string | null;
@@ -38,8 +41,13 @@ async function probeKey(resolved: ResolvedAiSettings, fetchImpl: typeof fetch): 
   if (resolved.provider === 'ollama') {
     return { ok: true, detail: 'Ollama needs no key. The worker reaches it at OLLAMA_URL when a job runs.' };
   }
-  const url = resolved.provider === 'openrouter' ? 'https://openrouter.ai/api/v1/key' : 'https://api.openai.com/v1/models';
-  const label = resolved.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+  const { url, label } =
+    resolved.provider === 'openrouter'
+      ? { url: 'https://openrouter.ai/api/v1/key', label: 'OpenRouter' }
+      : resolved.provider === 'cloudflare'
+        ? // Needs the token's Workers AI permission on this account, so it checks both at once.
+          { url: `https://api.cloudflare.com/client/v4/accounts/${resolved.accountId ?? ''}/ai/models/search?per_page=1`, label: 'Cloudflare' }
+        : { url: 'https://api.openai.com/v1/models', label: 'OpenAI' };
   try {
     const res = await fetchImpl(url, {
       headers: { authorization: `Bearer ${resolved.apiKey ?? ''}` },
@@ -65,6 +73,7 @@ export const settingService = {
     return {
       provider: resolved.provider,
       model: resolved.model,
+      account_id: resolved.accountId,
       needs_key: aiProviderNeedsKey(resolved.provider),
       key_stored: Boolean(row?.secret),
       key_hint: row?.secret ? row.secret_hint : null,
@@ -90,8 +99,15 @@ export const settingService = {
       keyChange = 'cleared';
     }
     const model = input.model || AI_DEFAULT_MODELS[input.provider];
+    let accountId: string | null = null;
+    if (aiProviderNeedsAccount(input.provider)) {
+      // Keep the stored id when the form leaves it out (e.g. only the model changed).
+      const stored = (current?.value as { account_id?: unknown } | null)?.account_id;
+      accountId = input.account_id ?? (typeof stored === 'string' ? stored : null);
+      if (!accountId) throw new BadRequestError('Cloudflare needs the account id', [{ path: 'account_id', message: 'Required for Cloudflare' }]);
+    }
     await settingRepository.upsert(AI_SETTINGS_KEY, {
-      value: { provider: input.provider, model },
+      value: { provider: input.provider, model, ...(accountId ? { account_id: accountId } : {}) },
       secret,
       secret_hint,
       updated_by: actor.id ?? null,

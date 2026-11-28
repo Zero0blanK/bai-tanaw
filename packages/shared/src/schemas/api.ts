@@ -13,6 +13,7 @@ import {
   SCOPE_ASSET_TYPES,
   SEVERITIES,
   AI_PROVIDERS,
+  CLOUDFLARE_ACCOUNT_ID_RE,
 } from '../enums/index.js';
 import { isValidPortSpec, parseHttpUrl } from '../scope.js';
 
@@ -87,6 +88,8 @@ export const AiSettingsBody = z
       .regex(/^\S+$/, 'API key must not contain spaces')
       .optional(),
     clear_key: z.boolean().optional(),
+    /** Cloudflare only. Not secret: it is part of the API URL. */
+    account_id: z.string().trim().toLowerCase().regex(CLOUDFLARE_ACCOUNT_ID_RE, 'account id is the 32-character hex id from the Cloudflare dashboard').optional(),
   })
   .refine((b) => !(b.api_key && b.clear_key), { path: ['clear_key'], message: 'send a new key or clear it, not both' });
 
