@@ -5,6 +5,7 @@ import { AiBadOutputError, AiProviderError } from '../ai/errors.js';
 import type { AskJson } from '../ai/provider.js';
 import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
+import { notifyAssessmentDone } from '../lib/assessmentEmail.js';
 import { queueAutoInterpret } from '../lib/autoInterpret.js';
 import { runInterpret } from './interpret.js';
 import { runRemediate } from './remediate.js';
@@ -17,6 +18,7 @@ export interface ProcessContext {
   tools?: ToolDeps;
   askJson?: AskJson;
   autoInterpret?: typeof queueAutoInterpret;
+  notify?: (jobId: string) => Promise<unknown>;
 }
 
 /** Only provider hiccups and malformed replies are worth a retry; everything else fails at once. */
@@ -27,6 +29,16 @@ function isRetryable(error: unknown): boolean {
 }
 
 export async function processJob(jobId: string, ctx: ProcessContext): Promise<{ status: string }> {
+  // A throw means BullMQ retries the job, so the run isn't finished yet: no email check then.
+  const outcome = await handleJob(jobId, ctx);
+  await (ctx.notify ?? notifyAssessmentDone)(jobId).catch((error: unknown) => {
+    // The email is a courtesy; the job's own result is already stored.
+    logger.error('Assessment email check failed', { job_id: jobId, error: (error as Error).message });
+  });
+  return outcome;
+}
+
+async function handleJob(jobId: string, ctx: ProcessContext): Promise<{ status: string }> {
   const job = await prisma.job.findUnique({ where: { id: jobId } });
   if (!job) throw new Error(`Job ${jobId} not found`);
   if (job.status === 'COMPLETED') return { status: 'COMPLETED' };

@@ -30,6 +30,23 @@ const EnvSchema = z.object({
   AI_MAX_INPUT_CHARS: z.coerce.number().int().min(1000).max(100_000).default(12_000),
 
   STORAGE_LOCAL_DIR: z.string().default('./storage'),
+
+  // Assessment result emails. Off while SMTP_HOST is unset.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  /** true = TLS from the first byte (port 465); false = STARTTLS when the server offers it. */
+  SMTP_SECURE: bool,
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().min(3).default('Bai-Tanaw <no-reply@tanaw.local>'),
+  /** Extra recipients for every assessment email, comma-separated. The person who started the run always gets it. */
+  NOTIFY_EMAIL_TO: z
+    .string()
+    .default('')
+    .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean))
+    .pipe(z.array(z.email('NOTIFY_EMAIL_TO must be comma-separated email addresses')).max(20)),
+  /** Where the web app runs, for the link in the email. */
+  WEB_URL: z.url().default('http://localhost:3000'),
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV === 'production' && e.SETTINGS_ENCRYPTION_KEY.startsWith('change-me')) {
     ctx.addIssue({ code: 'custom', path: ['SETTINGS_ENCRYPTION_KEY'], message: 'production needs a random secret (run npm run env:init)' });

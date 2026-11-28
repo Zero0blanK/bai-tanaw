@@ -13,7 +13,7 @@
     "packages/*"
   ],
   "scripts": {
-    "infra:up": "docker compose up -d postgres redis zap",
+    "infra:up": "docker compose up -d postgres redis zap mailpit",
     "infra:down": "docker compose down",
     "env:init": "node scripts/init-env.mjs",
     "demo:up": "docker compose --profile app up -d --build",

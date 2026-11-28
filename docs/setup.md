@@ -121,7 +121,7 @@ Go to <http://localhost:3000> and sign in. Then continue with [After you sign in
 docker compose --profile app ps
 ```
 
-Six services should be listed (`api`, `web`, `worker`, `postgres`, `redis`, `zap`). The worker has no health check;
+Seven services should be listed (`api`, `web`, `worker`, `postgres`, `redis`, `zap`, `mailpit`). The worker has no health check;
 the others should say `healthy` after a minute.
 
 ## 4. Path B: develop (live reload)
@@ -138,7 +138,7 @@ npm install
 **Step 2. Start the database, queue and ZAP scanner in Docker**
 
 ```bash
-docker compose up -d postgres redis zap
+docker compose up -d postgres redis zap mailpit
 ```
 
 **Step 3. Create the database tables**
@@ -206,6 +206,14 @@ Do these once, in this order:
 5. **Run an assessment.** Open the target and click **Run full assessment**. Findings appear in **Findings** by
    themselves; you then confirm, reject or mark each one as a false positive.
 
+   The assessment runs in the worker, not in your browser: you can close the page or the browser, and it keeps
+   going. When every tool and every AI reading has finished, the worker emails a summary to the person who started
+   it (and to `NOTIFY_EMAIL_TO`). In development the email goes to **Mailpit**: open <http://localhost:8025> to read
+   it. Nothing is delivered to a real mailbox until you point `SMTP_HOST` at a real mail server.
+6. **Add ZAP add-ons** (optional). Go to **Settings** → **ZAP add-ons**, search the ZAP marketplace, and click
+   **Install**. ZAP downloads the add-on itself, and it applies from the next ZAP scan. Alpha and beta add-ons find
+   more, with more false positives. Installed add-ons are kept in the `zaphome` Docker volume.
+
 To scan Bayaw Jobs running on your own computer, see [demo.md](demo.md) (it explains `host.docker.internal`).
 
 ## 6. Stopping, starting and resetting
@@ -269,6 +277,12 @@ appear in git, logs, screenshots or chat. Empty values count as "not set".
 | `ZAP_API_URL` / `ZAP_API_KEY` | worker | for ZAP | `http://127.0.0.1:8090` / **secret** | How the worker talks to the ZAP scanner. |
 | `ZAP_ACTIVE_SCAN_ENABLED` | worker | no | `false` | Attacking scans. **Keep `false`** unless the instructor approves in writing. |
 | `ZAP_SPIDER_MAX_MINUTES` | worker | no | `5` | Longest the ZAP spider crawls. |
+| `SMTP_HOST` / `SMTP_PORT` | worker | no | `127.0.0.1` / `1025` (Mailpit) | Mail server for assessment emails. Empty `SMTP_HOST` turns emails off. |
+| `SMTP_SECURE` | worker | no | `false` | `true` for TLS from the start (port 465). `false` uses STARTTLS when offered (587). |
+| `SMTP_USER` / `SMTP_PASS` | worker | if the server needs it | empty / **secret** | Mail server sign-in. |
+| `SMTP_FROM` | worker | no | `Bai-Tanaw <no-reply@tanaw.local>` | Sender of assessment emails. |
+| `NOTIFY_EMAIL_TO` | worker | no | empty | Extra recipients, comma-separated. The person who started the run always gets the email. |
+| `SMTP_DOCKER_HOST` | Docker worker | no | `mailpit` | Real mail server host for the Docker worker (inside Docker, `127.0.0.1` is the container). |
 | `SETTINGS_ENCRYPTION_KEY` | api, worker | **yes** | random, 32+ characters | Encrypts the AI key saved in Settings (**secret**). If it changes, paste the AI key again. |
 | `OLLAMA_URL` | worker | for Ollama | `http://localhost:11434` | Only if Settings uses a local Ollama model. |
 | `AI_DAILY_LIMIT` | api, worker | no | `20` | AI calls per user per day. |

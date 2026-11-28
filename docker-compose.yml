@@ -55,6 +55,15 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  # Mailpit catches every email the worker sends, so assessment emails can be read at http://localhost:8025
+  # without delivering anything. Nothing leaves this computer.
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
   # ── Application services (enable with --profile app) ──
   api:
     profiles: ["app"]
@@ -99,6 +108,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-tanaw}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-tanaw}
       REDIS_URL: redis://redis:6379
       ZAP_API_URL: http://zap:8090
+      # Inside Docker, 127.0.0.1 is the container itself. Set SMTP_DOCKER_HOST for a real mail server.
+      SMTP_HOST: ${SMTP_DOCKER_HOST:-mailpit}
       # Ollama on the host, if Settings picks it
       OLLAMA_URL: ${OLLAMA_DOCKER_URL:-http://host.docker.internal:11434}
     extra_hosts:

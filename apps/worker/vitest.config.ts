@@ -23,6 +23,9 @@ export default defineConfig({
       STORAGE_LOCAL_DIR: join(tmpdir(), 'tanaw-worker-test-storage'),
       NMAP_BIN: 'nmap-not-used-in-tests',
       SETTINGS_ENCRYPTION_KEY: 'test-settings-key-0123456789abcdefghij',
+      // Turns the assessment email on; tests pass fake send/claim, so nothing is sent.
+      SMTP_HOST: 'smtp.test.invalid',
+      NOTIFY_EMAIL_TO: '',
     },
   },
 });
