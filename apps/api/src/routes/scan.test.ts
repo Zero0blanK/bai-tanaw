@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const enqueue = vi.fn(async (_type: string, jobId: string) => jobId);
 vi.mock('../queues/assessment.queue.js', () => ({ enqueue, closeQueue: vi.fn() }));
-const readScanLog = vi.hoisted(() => vi.fn(async (_scanId: string): Promise<Array<{ t: string; level: 'info' | 'warn' | 'error'; msg: string }>> => []));
+const readScanLog = vi.hoisted(() => vi.fn(async (_scanId: string): Promise<Array<{ n: number; t: string; level: 'info' | 'warn' | 'error'; msg: string }>> => []));
 vi.mock('../queues/scanLog.js', () => ({ readScanLog }));
 
 const { createApp } = await import('../app.js');
@@ -165,15 +165,59 @@ describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
       const httpId = runs.find((r) => r.scan.tool === 'HTTP_CHECK')?.scan.id;
       readScanLog.mockImplementation(async (scanId: string) =>
         scanId === zapId
-          ? [{ t: '2026-01-01T00:00:02.000Z', level: 'info', msg: 'Spider 50%' }]
+          ? [{ n: 1, t: '2026-01-01T00:00:02.000Z', level: 'info', msg: 'Spider 50%' }]
           : scanId === httpId
-            ? [{ t: '2026-01-01T00:00:01.000Z', level: 'info', msg: 'Started HTTP_CHECK' }]
+            ? [{ n: 1, t: '2026-01-01T00:00:01.000Z', level: 'info', msg: 'Started HTTP_CHECK' }]
             : [],
       );
       const res = await as(request(app).get(`/api/targets/${id}/assessment/logs`));
       expect(res.status).toBe(200);
       expect(res.body.data.batch_id).toBe(run.body.data.batch_id);
       expect(res.body.data.lines.map((l: { tool: string; msg: string }) => `${l.tool}: ${l.msg}`)).toEqual(['HTTP_CHECK: Started HTTP_CHECK', 'ZAP: Spider 50%']);
+      readScanLog.mockReset();
+      readScanLog.mockImplementation(async () => []);
+    });
+
+    it('streams the run as server-sent events: the batch first, then each line once', async () => {
+      const id = await target();
+      const run = await as(request(app).post(`/api/targets/${id}/scans/all`)).send({});
+      const dnsId = (run.body.data.runs as Array<{ scan: { id: string; tool: string } }>).find((r) => r.scan.tool === 'DNS')?.scan.id;
+      const lines = [{ n: 1, t: '2026-01-01T00:00:01.000Z', level: 'info' as const, msg: 'A dev.example: 1.2.3.4' }];
+      readScanLog.mockImplementation(async (scanId: string) => (scanId === dnsId ? lines : []));
+
+      const server = app.listen(0);
+      const { port } = server.address() as { port: number };
+      const controller = new AbortController();
+      const events: Array<{ event: string; data: { msg?: string; batch_id?: string } }> = [];
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/targets/${id}/assessment/logs/stream`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        expect(res.headers.get('content-type')).toMatch(/text\/event-stream/);
+        const reader = res.body!.getReader();
+        let text = '';
+        const deadline = Date.now() + 5000;
+        while (events.filter((e) => e.event === 'line').length < 2 && Date.now() < deadline) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          text += new TextDecoder().decode(value);
+          const blocks = text.split('\n\n');
+          text = blocks.pop() ?? '';
+          for (const b of blocks) {
+            const event = /^event: (.*)$/m.exec(b)?.[1];
+            const data = /^data: (.*)$/m.exec(b)?.[1];
+            if (event && data) events.push({ event, data: JSON.parse(data) });
+          }
+          // A second line arrives after the first poll; the first must not be sent again.
+          if (lines.length === 1 && events.some((e) => e.event === 'line')) lines.push({ n: 2, t: '2026-01-01T00:00:02.000Z', level: 'info', msg: 'MX dev.example: no records' });
+        }
+      } finally {
+        controller.abort();
+        server.close();
+      }
+      expect(events[0]).toEqual({ event: 'batch', data: { batch_id: run.body.data.batch_id } });
+      expect(events.filter((e) => e.event === 'line').map((e) => e.data.msg)).toEqual(['A dev.example: 1.2.3.4', 'MX dev.example: no records']);
       readScanLog.mockReset();
       readScanLog.mockImplementation(async () => []);
     });

@@ -290,13 +290,18 @@ export const scanService = {
   },
 
   /** Live log of the latest assessment run: every scan's progress lines, merged by time, newest last. */
-  async assessmentLog(targetId: string) {
+  /** The latest assessment run of a target: its batch id and scans (id, tool). */
+  async latestBatch(targetId: string): Promise<{ batch_id: string | null; scans: Array<{ id: string; tool: string }> }> {
     await loadTarget(targetId);
     const scans = await scanRepository.listForTarget(targetId);
     const batchOf = (s: (typeof scans)[number]) => (s.params as ScanParams | null)?.batch_id ?? null;
     const latest = scans.find((s) => batchOf(s));
     const batchId = latest ? batchOf(latest) : null;
-    const batch = batchId ? scans.filter((s) => batchOf(s) === batchId) : [];
+    return { batch_id: batchId, scans: batchId ? scans.filter((s) => batchOf(s) === batchId).map((s) => ({ id: s.id, tool: s.tool })) : [] };
+  },
+
+  async assessmentLog(targetId: string) {
+    const { batch_id: batchId, scans: batch } = await this.latestBatch(targetId);
     const perScan = await Promise.all(batch.map(async (s) => (await readScanLog(s.id)).map((e) => ({ ...e, tool: s.tool, scan_id: s.id }))));
     const lines = perScan.flat().sort((a, b) => a.t.localeCompare(b.t));
     return { batch_id: batchId, lines: lines.slice(-SCAN_LOG_MAX_LINES) };
