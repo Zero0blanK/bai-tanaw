@@ -186,8 +186,6 @@ export const NmapOptions = z
   .strict();
 
 export const ZAP_MAX_DEPTH = 10;
-/** ZAP rule maturity. The official rule add-ons are split the same way (pscanrules, pscanrulesBeta, pscanrulesAlpha…). */
-export const ZAP_RULE_SETS = ['release', 'beta', 'alpha'] as const;
 export const ZapOptions = z
   .object({
     /** Capped again by the server's ZAP_SPIDER_MAX_MINUTES. */
@@ -195,11 +193,10 @@ export const ZapOptions = z
     max_depth: z.number().int().min(1).max(ZAP_MAX_DEPTH).optional(),
     /** Attacks the target. Refused unless the server sets ZAP_ACTIVE_SCAN_ENABLED=true. */
     active_scan: z.boolean().optional(),
-    /** Only rules of these maturities run; the rest are switched off for this scan. Omitted = whatever ZAP has on. */
-    rule_sets: z
-      .array(z.enum(ZAP_RULE_SETS))
-      .min(1, 'pick at least one rule set')
-      .max(ZAP_RULE_SETS.length)
+    /** Add-ons whose scan rules are switched off for this scan only (see ZAP_RULE_ADDONS). */
+    exclude_addons: z
+      .array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'add-on ids may only contain letters, digits, - and _'))
+      .max(100)
       .transform((v) => [...new Set(v)])
       .optional(),
   })

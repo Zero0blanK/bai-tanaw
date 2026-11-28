@@ -256,13 +256,14 @@ describe('runZap', () => {
   });
 });
 
-describe('runZap rule sets', () => {
-  it('switches off rules of unpicked maturities for the scan and back on afterwards, even when the scan fails', async () => {
+describe('runZap excluded add-ons', () => {
+  it("switches off an excluded add-on's rules for the scan and back on afterwards, even when the scan fails", async () => {
+    // 10020 and 10035 are pscanrules rules, 10024 is one too but already off, 999999 is unknown to the map.
     const scanners = [
-      { id: '10020', enabled: 'true', quality: 'release' },
-      { id: '10050', enabled: 'true', quality: 'beta' },
-      { id: '10060', enabled: 'true', quality: 'alpha' },
-      { id: '10070', enabled: 'false', quality: 'alpha' },
+      { id: '10020', enabled: 'true' },
+      { id: '10024', enabled: 'false' },
+      { id: '10035', enabled: 'true' },
+      { id: '999999', enabled: 'true' },
     ];
     const fetch = fakeFetch([
       [(u) => u.pathname.includes('/pscan/view/scanners/'), () => Response.json({ scanners })],
@@ -274,7 +275,7 @@ describe('runZap rule sets', () => {
         apiUrl: 'http://zap:8090',
         spiderMaxMinutes: 1,
         activeScan: false,
-        ruleSets: ['release'],
+        excludeAddons: ['pscanrules'],
         timeoutMs: 10_000,
         pollMs: 1,
         allows: async () => true,
@@ -283,8 +284,8 @@ describe('runZap rule sets', () => {
     ).rejects.toThrow(/500/);
     const actions = fetch.calls.filter((u) => /able(Scanners)/.test(u.pathname)).map((u) => [u.pathname.split('/')[4], u.searchParams.get('ids')]);
     expect(actions).toEqual([
-      ['disableScanners', '10050,10060'],
-      ['enableScanners', '10050,10060'],
+      ['disableScanners', '10020,10035'],
+      ['enableScanners', '10020,10035'],
     ]);
   });
 });

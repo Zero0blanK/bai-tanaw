@@ -2,6 +2,7 @@
 // the worker (ZAP_API_URL). ZAP downloads add-ons itself from its own marketplace; Bai-Tanaw only names the id.
 // Installed add-ons live in ZAP's home folder (a Docker volume), so they survive container restarts.
 
+import { ZAP_RULE_ADDONS } from '@tanaw/shared';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { BadRequestError, ServiceUnavailableError } from '../utils/errors.js';
@@ -88,7 +89,20 @@ function assertId(id: string): void {
   if (!ZAP_ADDON_ID.test(id)) throw new BadRequestError('Add-on id may only contain letters, digits, - and _');
 }
 
+/** Number of mapped scan rules per add-on id. */
+const RULES_PER_ADDON = Object.values(ZAP_RULE_ADDONS).reduce<Map<string, number>>((m, id) => m.set(id, (m.get(id) ?? 0) + 1), new Map());
+
 export const zapAddonService = {
+  /** Installed add-ons that bring scan rules: what an assessment may include or exclude. No marketplace call. */
+  async listForScans(fetchImpl: typeof fetch = fetch): Promise<Array<ZapAddon & { rules: number }>> {
+    const res = await zapCall<{ installedAddons?: RawAddon[] }>('view', 'installedAddons', {}, fetchImpl);
+    return (res.installedAddons ?? [])
+      .map((raw) => toAddon(raw, true))
+      .filter((a): a is ZapAddon => a !== null && RULES_PER_ADDON.has(a.id))
+      .map((a) => ({ ...a, rules: RULES_PER_ADDON.get(a.id) ?? 0 }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  },
+
   /** Every marketplace add-on plus the installed ones, installed first, then by name. */
   async list(fetchImpl: typeof fetch = fetch): Promise<ZapAddon[]> {
     const [installedRes, marketRes] = await Promise.all([

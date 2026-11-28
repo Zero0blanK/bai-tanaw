@@ -7,3 +7,4 @@ export * from './schemas/scanResults.js';
 export type * from './types/api.js';
 export * from './findingRules.js';
 export * from './nmapFlags.js';
+export * from './zapRuleAddons.js';

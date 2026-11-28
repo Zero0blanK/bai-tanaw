@@ -1,7 +1,50 @@
 'use client';
 
-import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZAP_RULE_SETS, ZapOptions, type NmapOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
+import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZapOptions, type NmapOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
+import { Alert, Spinner } from '@/components/ui/feedback';
 import { Field, Input, Select } from '@/components/ui/form';
+import { useApi } from '@/hooks/useApi';
+
+interface ScanAddon {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  rules: number;
+}
+
+/** Installed ZAP add-ons that bring scan rules. Unticked ones have their rules switched off for this scan only. */
+function ZapAddonChoice() {
+  const addons = useApi<ScanAddon[]>('/zap/addons');
+  return (
+    <fieldset className="sm:col-span-2">
+      <legend className="text-sm font-bold text-black">ZAP add-ons in this scan</legend>
+      <p className="mt-0.5 text-xs text-ink-500">
+        Untick an add-on to leave its scan rules out of this scan only. It stays installed. Admins install more in Settings → ZAP
+        add-ons.
+      </p>
+      {addons.loading && !addons.data && <Spinner />}
+      {addons.error && <Alert kind="error">{addons.error}</Alert>}
+      {addons.data && addons.data.length === 0 && <p className="mt-2 text-sm text-ink-500">No installed add-on brings scan rules.</p>}
+      {addons.data && addons.data.length > 0 && (
+        <ul className="mt-2 grid max-h-64 grid-cols-1 gap-x-4 gap-y-1.5 overflow-y-auto sm:grid-cols-2">
+          {addons.data.map((a) => (
+            <li key={a.id}>
+              {/* Every listed id is sent once, so unticked ones can be told apart from ones that weren't shown. */}
+              <input type="hidden" name="zap_addon_listed" value={a.id} />
+              <label className="flex items-start gap-2 text-sm text-ink-700" title={a.description}>
+                <input type="checkbox" name="zap_addon" value={a.id} defaultChecked className="mt-1" />
+                <span>
+                  {a.name} <span className="text-xs text-ink-500">({a.rules} rule{a.rules === 1 ? '' : 's'}, {a.status})</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </fieldset>
+  );
+}
 
 const TIMING_LABEL: Record<(typeof NMAP_TIMINGS)[number], string> = {
   T2: 'Polite (slow, gentle on the server)',
@@ -47,21 +90,7 @@ export function ToolOptionFields({ tools, idPrefix }: { tools: Array<'nmap' | 'z
           <Field label="ZAP crawl depth" htmlFor={id('zap-depth')} hint={`How many links deep the spider goes (1-${ZAP_MAX_DEPTH}, default 5).`}>
             <Input id={id('zap-depth')} name="zap_depth" type="number" inputMode="numeric" min={1} max={ZAP_MAX_DEPTH} step={1} />
           </Field>
-          <fieldset className="sm:col-span-2">
-            <legend className="text-sm font-bold text-black">ZAP rule sets</legend>
-            <p className="mt-0.5 text-xs text-ink-500">
-              Release rules are stable. Beta and alpha rules come from the Beta and Alpha rule add-ons (Settings → ZAP add-ons): they
-              find more, with more false positives. Unticked sets are switched off for this scan only.
-            </p>
-            <div className="mt-2 flex flex-wrap gap-4">
-              {ZAP_RULE_SETS.map((set) => (
-                <label key={set} className="flex items-center gap-2 text-sm text-ink-700">
-                  <input type="checkbox" name="zap_rule_sets" value={set} defaultChecked />
-                  {set[0]?.toUpperCase() + set.slice(1)}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <ZapAddonChoice />
           <label className="flex items-start gap-2 text-sm text-ink-700 sm:col-span-2">
             <input type="checkbox" name="zap_active" className="mt-1" />
             <span>
@@ -83,11 +112,14 @@ function wholeNumber(raw: FormDataEntryValue | null, label: string): number | un
   return Number(text);
 }
 
-/** All three ticked means "whatever ZAP has on", so nothing is sent; none ticked is an error. */
-function ruleSets(form: FormData): { rule_sets?: string[] } {
-  const picked = form.getAll('zap_rule_sets').map(String);
-  if (picked.length === 0) throw new Error('Pick at least one ZAP rule set');
-  return picked.length === ZAP_RULE_SETS.length ? {} : { rule_sets: picked };
+/** Listed add-ons that were unticked. Nothing is sent when every one stays ticked. */
+function excludedAddons(form: FormData): { exclude_addons?: string[] } {
+  const kept = new Set(form.getAll('zap_addon').map(String));
+  const excluded = form
+    .getAll('zap_addon_listed')
+    .map(String)
+    .filter((id) => !kept.has(id));
+  return excluded.length > 0 ? { exclude_addons: excluded } : {};
 }
 
 /** Builds the nmap/zap request fields from the form. Throws an Error with a readable message when a value is invalid. */
@@ -108,7 +140,7 @@ export function readToolOptions(form: FormData, tools: Array<'nmap' | 'zap'>): {
       spider_minutes: wholeNumber(form.get('zap_minutes'), 'ZAP spider time'),
       max_depth: wholeNumber(form.get('zap_depth'), 'ZAP crawl depth'),
       ...(form.get('zap_active') === 'on' ? { active_scan: true } : {}),
-      ...ruleSets(form),
+      ...excludedAddons(form),
     };
     const parsed = ZapOptions.safeParse(Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined)));
     if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));

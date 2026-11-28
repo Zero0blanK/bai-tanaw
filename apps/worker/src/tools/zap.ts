@@ -6,7 +6,7 @@
 
 import type { ScanResultInput } from '@tanaw/shared';
 import { parseZapJson, redact } from '@tanaw/shared/node';
-import { ZAP_MAX_DEPTH } from '@tanaw/shared';
+import { ZAP_MAX_DEPTH, ZAP_RULE_ADDONS } from '@tanaw/shared';
 import { logger } from '../config/logger.js';
 import type { ToolOutput } from './http.js';
 
@@ -17,8 +17,8 @@ export interface ZapOptions {
   /** How many links deep the spider follows (1-10). */
   maxDepth?: number | undefined;
   activeScan: boolean;
-  /** Only rules of these maturities run (release, beta, alpha); others are off for this scan and restored after. */
-  ruleSets?: readonly string[] | undefined;
+  /** Add-ons whose scan rules are off for this scan and switched back on after (rule → add-on from ZAP_RULE_ADDONS). */
+  excludeAddons?: readonly string[] | undefined;
   timeoutMs: number;
   /** Scope guard for every URL ZAP reports back. */
   allows: (request: { url: string }) => Promise<boolean>;
@@ -89,15 +89,18 @@ async function filterInScope(results: ScanResultInput[], allows: ZapOptions['all
 interface ZapScanner {
   id?: unknown;
   enabled?: unknown;
-  quality?: unknown;
 }
 
-/** Enabled rules whose maturity wasn't picked. Unknown maturities (deprecated, example…) count as not picked. */
-async function rulesToSwitchOff(zap: ZapClient, component: 'pscan' | 'ascan', ruleSets: readonly string[]): Promise<string[]> {
+/** Enabled rules that belong to an excluded add-on. Rules the map doesn't know stay on. */
+async function rulesToSwitchOff(zap: ZapClient, component: 'pscan' | 'ascan', excluded: ReadonlySet<string>): Promise<string[]> {
   const { scanners = [] } = await zap.json<{ scanners?: ZapScanner[] }>(component, 'view', 'scanners');
   return scanners
-    .filter((s) => s.enabled === 'true' && typeof s.id === 'string' && /^\d+$/.test(s.id) && !ruleSets.includes(String(s.quality)))
-    .map((s) => s.id as string);
+    .filter((s) => s.enabled === 'true' && typeof s.id === 'string' && /^\d+$/.test(s.id))
+    .map((s) => s.id as string)
+    .filter((id) => {
+      const addon = ZAP_RULE_ADDONS[id];
+      return addon !== undefined && excluded.has(addon);
+    });
 }
 
 export function runZap(url: string, contextName: string, options: ZapOptions): Promise<ToolOutput<ScanResultInput>> {
@@ -106,14 +109,15 @@ export function runZap(url: string, contextName: string, options: ZapOptions): P
     const pollMs = options.pollMs ?? 2_000;
     const deadline = Date.now() + options.timeoutMs;
 
-    // Switch off the rule sets nobody picked, and always switch them back on: the daemon is shared.
+    // Switch off the excluded add-ons' rules, and always switch them back on: the daemon is shared.
     const switchedOff = { pscan: [] as string[], ascan: [] as string[] };
     try {
-      if (options.ruleSets) {
-        switchedOff.pscan = await rulesToSwitchOff(zap, 'pscan', options.ruleSets);
+      if (options.excludeAddons && options.excludeAddons.length > 0) {
+        const excluded = new Set(options.excludeAddons);
+        switchedOff.pscan = await rulesToSwitchOff(zap, 'pscan', excluded);
         if (switchedOff.pscan.length > 0) await zap.json('pscan', 'action', 'disableScanners', { ids: switchedOff.pscan.join(',') });
         if (options.activeScan) {
-          switchedOff.ascan = await rulesToSwitchOff(zap, 'ascan', options.ruleSets);
+          switchedOff.ascan = await rulesToSwitchOff(zap, 'ascan', excluded);
           if (switchedOff.ascan.length > 0) await zap.json('ascan', 'action', 'disableScanners', { ids: switchedOff.ascan.join(',') });
         }
       }

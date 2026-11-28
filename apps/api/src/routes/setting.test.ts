@@ -241,3 +241,28 @@ describe.skipIf(!hasTestDb)('ZAP add-ons, bulk install', () => {
     }
   });
 });
+
+describe.skipIf(!hasTestDb)('ZAP add-ons for scans', () => {
+  let app = createApp();
+
+  beforeEach(async () => {
+    await resetDb();
+    app = createApp();
+  });
+  afterEach(() => vi.restoreAllMocks());
+  afterAll(() => prisma.$disconnect());
+
+  it('lists installed add-ons that bring scan rules, for assessors too', async () => {
+    const assessor = (await login(app, (await createUser('ASSESSOR')).email)).token;
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ installedAddons: [{ id: 'pscanrules', name: 'Passive scan rules' }, { id: 'callhome', name: 'Call Home' }] }),
+    );
+    const res = await request(app).get('/api/zap/addons').set('authorization', `Bearer ${assessor}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([expect.objectContaining({ id: 'pscanrules', installed: true, rules: expect.any(Number) })]);
+    expect(res.body.data[0].rules).toBeGreaterThan(10);
+
+    const viewer = (await login(app, (await createUser('VIEWER')).email)).token;
+    expect((await request(app).get('/api/zap/addons').set('authorization', `Bearer ${viewer}`)).status).toBe(403);
+  });
+});

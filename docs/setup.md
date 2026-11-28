@@ -210,7 +210,10 @@ Do these once, in this order:
    themselves; you then confirm, reject or mark each one as a false positive.
 
    Open **Scan options (Nmap and ZAP)** under the button to pick, for this run only: Nmap timing (polite, normal or
-   aggressive) and service version detection; ZAP spider time, crawl depth and active scan. The server still decides
+   aggressive), service version detection and extra Nmap flags from an allowlist; ZAP spider time, crawl depth, active
+   scan, and which installed ZAP add-ons take part (unticked add-ons have their scan rules switched off for that scan
+   only). Which add-on each ZAP rule belongs to comes from `packages/shared/src/zapRuleAddons.ts`; refresh it with
+   `npm run zap:rules` after updating ZAP. The server still decides
    the limits: spider time can't exceed `ZAP_SPIDER_MAX_MINUTES`, and active scan is refused unless
    `ZAP_ACTIVE_SCAN_ENABLED=true` (set it on both the API and the worker). **Run one tool** has the same options.
 
