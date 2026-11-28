@@ -1,10 +1,11 @@
 'use client';
 
 import type { JobStatus, ScanStatus } from '@tanaw/shared';
-import { Check, Loader2, Minus, Radar, ShieldCheck, Sparkles, TriangleAlert, UserCheck } from 'lucide-react';
+import { Check, Loader2, Minus, OctagonX, Radar, ShieldCheck, Sparkles, TriangleAlert, UserCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/confirm';
 import { Alert } from '@/components/ui/feedback';
 import { useApi } from '@/hooks/useApi';
 import { api, errorMessage, streamEvents } from '@/lib/api';
@@ -301,6 +302,8 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const optionsRef = useRef<HTMLFormElement>(null);
+  const [aborting, setAborting] = useState(false);
+  const confirm = useConfirm();
   const [notice, setNotice] = useState<string | null>(null);
   const a = assessment.data;
   const busy =
@@ -317,6 +320,28 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
     }, 2000);
     return () => clearInterval(timer);
   }, [busy, reload, onChange]);
+
+  async function abort() {
+    const ok = await confirm({
+      title: 'Abort this assessment?',
+      body: 'Scans still running are stopped and queued ones are cancelled. Scans that already finished keep their results and findings. You can run the assessment again later.',
+      confirmLabel: 'Abort assessment',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setAborting(true);
+    setError(null);
+    try {
+      const res = await api<{ aborted_scans: number; aborted_jobs: number }>(`/targets/${targetId}/assessment/abort`, { method: 'POST' });
+      setNotice(`Assessment aborted: ${res.data.aborted_scans} scan${res.data.aborted_scans === 1 ? '' : 's'} stopped.`);
+      await reload();
+      onChange();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setAborting(false);
+    }
+  }
 
   async function run() {
     setError(null);
@@ -359,10 +384,18 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
           {a?.started_at && <p className="mt-2 text-xs text-ink-500">Last run started {formatDateTime(a.started_at)}</p>}
         </div>
         {canRun && (
-          <Button size="lg" onClick={() => void run()} loading={starting} disabled={busy}>
-            {!starting && <ShieldCheck className="h-[18px] w-[18px]" aria-hidden />}
-            {busy ? 'Assessment running' : a?.batch_id ? 'Run again' : 'Run full assessment'}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {busy && (
+              <Button size="lg" variant="danger" onClick={() => void abort()} loading={aborting}>
+                {!aborting && <OctagonX className="h-[18px] w-[18px]" aria-hidden />}
+                Abort
+              </Button>
+            )}
+            <Button size="lg" onClick={() => void run()} loading={starting} disabled={busy}>
+              {!starting && <ShieldCheck className="h-[18px] w-[18px]" aria-hidden />}
+              {busy ? 'Assessment running' : a?.batch_id ? 'Run again' : 'Run full assessment'}
+            </Button>
+          </div>
         )}
       </div>
       <div className="px-5 py-4">
