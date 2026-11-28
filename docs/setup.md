@@ -199,31 +199,46 @@ Sign in with the email and password from `.env` (see Path A, step 4).
 Do these once, in this order:
 
 1. **Change the admin password.** Click your name (top right) → **Account and password**.
-2. **Add the AI key** (optional but recommended). Go to **Settings**, keep the provider on **OpenRouter**, paste the
-   team's API key, click **Save**, then **Test connection**. The key is encrypted and never shown again. Without a key,
-   everything works except the AI suggestions.
+2. **Add the AI key** (optional but recommended). Go to **Settings → AI**, pick the provider (OpenRouter, OpenAI,
+   Cloudflare Workers AI, or a local Ollama), paste the API key (for Cloudflare, also the account ID), click **Save**,
+   then **Test connection**. The key is encrypted and never shown again. Without a key, everything works except the AI
+   suggestions. The other Settings tabs are optional: **Scanning** (scan limits), **Email** (mail server for the
+   result emails, with **Send test**) and **ZAP add-ons**.
 3. **Create accounts for teammates.** Go to **Users & roles** → **New user**. Pick **Assessor** for people who run
    tests, **Viewer** for read-only access.
 4. **Register the target.** Go to **Targets** → **Register target**. The host must be on `ASSESSMENT_ALLOWED_HOSTS`.
    Write who approved the testing in **Authorization note**.
-5. **Run an assessment.** Open the target and click **Run full assessment**. Findings appear in **Findings** by
-   themselves; you then confirm, reject or mark each one as a false positive.
+5. **Set the scan options** (optional). On the target's **Assessment** tab, open **Scan options (Nmap and ZAP)**:
+   - **Nmap:** timing (polite, normal or aggressive), service version detection, and extra flags from an allowlist
+     (`--open`, `--version-intensity`, `--script safe` and a few more; the hint under the field lists them all).
+     Intrusive, external, brute-force, denial-of-service and exploit scripts never run.
+   - **ZAP:** spider time, crawl depth, which installed ZAP add-ons take part (an unticked add-on has its scan rules
+     switched off for that target's runs only), and active scan.
 
-   Open **Scan options (Nmap and ZAP)** under the button to pick, for this run only: Nmap timing (polite, normal or
-   aggressive), service version detection and extra Nmap flags from an allowlist; ZAP spider time, crawl depth, active
-   scan, and which installed ZAP add-ons take part (unticked add-ons have their scan rules switched off for that scan
-   only). Which add-on each ZAP rule belongs to comes from `packages/shared/src/zapRuleAddons.ts`; refresh it with
-   `npm run zap:rules` after updating ZAP. The server still decides
-   the limits: spider time can't exceed `ZAP_SPIDER_MAX_MINUTES`, and active scan is refused unless
-   `ZAP_ACTIVE_SCAN_ENABLED=true` (set it on both the API and the worker). **Run one tool** has the same options.
+   Click **Save options**. The options are saved for this target and every **Run full assessment** uses them. While
+   you have unsaved changes, the run button is disabled: save or discard them first. While a scan runs, the options
+   are locked. The server still decides the limits: spider time can't exceed the Scanning limit in Settings, and
+   active scan is refused unless `ZAP_ACTIVE_SCAN_ENABLED=true`.
+6. **Run an assessment.** Click **Run full assessment**. While it runs:
+   - the **Live log** under the steps shows every action as it happens;
+   - the target shows a **Scanning** badge in **Targets**, and the sidebar's **Targets** link shows a spinner;
+   - **Abort** stops the run: running scans are stopped, queued ones cancelled, finished ones keep their results.
+
+   Findings appear in **Findings** by themselves; you then confirm, reject or mark each one as a false positive. Sort
+   them by severity, CVSS score, title or age with the **Sort** menu.
 
    The assessment runs in the worker, not in your browser: you can close the page or the browser, and it keeps
    going. When every tool and every AI reading has finished, the worker emails a summary to the person who started
-   it (and to `NOTIFY_EMAIL_TO`). In development the email goes to **Mailpit**: open <http://localhost:8025> to read
-   it. Nothing is delivered to a real mailbox until you point `SMTP_HOST` at a real mail server.
-6. **Add ZAP add-ons** (optional). Go to **Settings** → **ZAP add-ons**, search the ZAP marketplace, and click
-   **Install**. ZAP downloads the add-on itself, and it applies from the next ZAP scan. Alpha and beta add-ons find
-   more, with more false positives. Installed add-ons are kept in the `zaphome` Docker volume.
+   it (and to the extra recipients in **Settings → Email**). In development the email goes to **Mailpit**: open
+   <http://localhost:8025> to read it. Nothing is delivered to a real mailbox until you set a real mail server.
+
+   **Run one tool & import** (a tab on the target page) runs a single tool with its own options, or imports an Nmap
+   or ZAP report.
+7. **Add ZAP add-ons** (optional, admins). Go to **Settings → ZAP add-ons**, search the ZAP marketplace, and click
+   **Install**, or tick several and click **Install selected**. ZAP downloads them itself; they apply from the next ZAP
+   scan. Alpha and beta add-ons find more, with more false positives. Installed add-ons are kept in the `zaphome`
+   Docker volume. Which add-on each ZAP rule belongs to comes from `packages/shared/src/zapRuleAddons.ts`; refresh it
+   with `npm run zap:rules` after updating ZAP (rules it doesn't know always stay on).
 
 To scan Bayaw Jobs running on your own computer, see [demo.md](demo.md) (it explains `host.docker.internal`).
 
@@ -253,8 +268,15 @@ To scan Bayaw Jobs running on your own computer, see [demo.md](demo.md) (it expl
 | `This host is not on the assessment allowlist` | The target's host isn't in `ASSESSMENT_ALLOWED_HOSTS`. Add it **only if** it's approved, then restart (`npm run demo:up`). |
 | `Request is outside the authorized scope` | A scope rule on the target blocks it; the message says which. Check the target's scope rules and test window. |
 | Scans stay **Queued** | The worker isn't running. Path A: `npm run demo:up`. Path B: check the `[worker]` lines in `npm run dev`, or start `npm run dev:worker`. |
+| Nmap fails with `spawn nmap ENOENT` | Path B only: Nmap isn't installed on your computer. Run `npm run nmap:build` and set `NMAP_DOCKER_IMAGE=tanaw-nmap:local` in `.env` (see Path B), or install Nmap. |
+| A scan failed with "The worker stopped during this job" | The worker restarted or crashed during the scan (in Path B, saving a worker file restarts it). The scan is closed so it doesn't hang; click **Run again**. Avoid editing worker files during a long ZAP run. |
+| ZAP finds almost nothing | Check **Scan options**: an unticked ZAP add-on switches its rules off for that target. A warning shows when every add-on is unticked. |
+| **Run full assessment** is greyed out | A run is still going (use **Abort** to stop it), or the scan options have unsaved changes (save or discard them). |
+| Scan options can't be changed | They are locked while the target is being scanned. Wait for the run to end, or abort it. |
+| "Skipped ZAP (…)" when starting a run | The reason is in the brackets. Often: active scan is ticked but `ZAP_ACTIVE_SCAN_ENABLED` is `false`, or the spider time is above the server limit. |
+| No result emails | Check **Settings → Email** (it must be on, with a host), then **Send test**. In development, open Mailpit at <http://localhost:8025>. |
 | AI buttons say the AI isn't set up (`503`) | Add the key in **Settings**. If it was there before, the encryption key in `.env` changed; paste the AI key again. |
-| AI says daily limit reached (`429`) | Each user has `AI_DAILY_LIMIT` AI calls per day; it resets at midnight Philippine time. |
+| AI says daily limit reached (`429`) | Each user has a daily number of AI calls (`AI_DAILY_LIMIT`, or **Settings → AI**); it resets at midnight Philippine time. |
 | Tests fail with `Can't reach database server` | Start the database (`docker compose up -d postgres`). If it is running, restart it: `docker compose restart postgres`. |
 | Anything else | Run `npm run demo:logs` (Path A) or look at the `npm run dev` output (Path B): the error is usually spelled out there. |
 
@@ -287,7 +309,7 @@ appear in git, logs, screenshots or chat. Empty values count as "not set".
 | `DATABASE_URL` | api, worker | **yes** | `postgresql://tanaw:…@127.0.0.1:5432/tanaw` | The main database (**secret**: contains the password). Use `127.0.0.1`, not `localhost`. |
 | `TEST_DATABASE_URL` | tests | for tests | `postgresql://…@127.0.0.1:5432/tanaw_test` | A separate database the tests **erase**. Its name must contain `test`. |
 | `REDIS_URL` | api, worker | no | `redis://127.0.0.1:6379` | The job queue. |
-| `WORKER_CONCURRENCY` | worker | no | `2` | Jobs run at the same time (ZAP always runs one at a time). |
+| `WORKER_CONCURRENCY` | worker | no | `2` | Jobs run at the same time (ZAP always runs one at a time). Also in **Settings → Scanning**. |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | api | **yes** | random, 32+ characters | Sign the login tokens (**secret**). Different from each other. |
 | `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | api | no | `15m` / `7d` | How long a login lasts. |
 | `BCRYPT_ROUNDS` | api | no | `12` | How hard passwords are to crack if stolen (10 or more in production). |
@@ -296,23 +318,23 @@ appear in git, logs, screenshots or chat. Empty values count as "not set".
 | `ASSESSMENT_ALLOWED_HOSTS` | api, worker | **effectively yes** | `bayawjobs.riomar.dev,localhost` | The only hosts Bai-Tanaw may ever contact. Empty means everything is blocked. |
 | `NMAP_BIN` | worker | no | `nmap` | Where Nmap is installed. |
 | `NMAP_DOCKER_IMAGE` | worker (Path B) | no | empty | Runs Nmap in this Docker image instead, e.g. `tanaw-nmap:local` (`npm run nmap:build`). |
-| `NMAP_DEFAULT_PORTS` | api, worker | no | `80,443` | Ports Nmap checks when none are given. |
-| `TOOL_TIMEOUT_MS` | worker | no | `900000` | Longest a scan may run (15 minutes). |
-| `ZAP_API_URL` / `ZAP_API_KEY` | worker | for ZAP | `http://127.0.0.1:8090` / **secret** | How the worker talks to the ZAP scanner. |
-| `ZAP_ACTIVE_SCAN_ENABLED` | worker | no | `false` | Attacking scans. **Keep `false`** unless the instructor approves in writing. |
-| `ZAP_SPIDER_MAX_MINUTES` | worker | no | `5` | Longest the ZAP spider crawls. |
-| `SMTP_HOST` / `SMTP_PORT` | worker | no | `127.0.0.1` / `1025` (Mailpit) | Mail server for assessment emails. Empty `SMTP_HOST` turns emails off. |
-| `SMTP_SECURE` | worker | no | `false` | `true` for TLS from the start (port 465). `false` uses STARTTLS when offered (587). |
-| `SMTP_USER` / `SMTP_PASS` | worker | if the server needs it | empty / **secret** | Mail server sign-in. |
-| `SMTP_FROM` | worker | no | `Bai-Tanaw <no-reply@tanaw.local>` | Sender of assessment emails. |
-| `NOTIFY_EMAIL_TO` | worker | no | empty | Extra recipients, comma-separated. The person who started the run always gets the email. |
+| `NMAP_DEFAULT_PORTS` | api, worker | no | `80,443` | Ports Nmap checks when none are given. Also in **Settings → Scanning**. |
+| `TOOL_TIMEOUT_MS` | api, worker | no | `900000` | Longest a scan may run (15 minutes). Also in **Settings → Scanning**, in minutes. |
+| `ZAP_API_URL` / `ZAP_API_KEY` | api, worker | for ZAP | `http://127.0.0.1:8090` / **secret** | How the worker (scans) and the API (add-ons in Settings) talk to the ZAP scanner. |
+| `ZAP_ACTIVE_SCAN_ENABLED` | api, worker | no | `false` | Allows attacking scans when a user ticks **Active scan**. **Keep `false`** unless the instructor approves in writing. Only in `.env`. |
+| `ZAP_SPIDER_MAX_MINUTES` | api, worker | no | `5` | The most a user may pick for the ZAP spider. Also in **Settings → Scanning**. |
+| `SMTP_HOST` / `SMTP_PORT` | api, worker | no | `127.0.0.1` / `1025` (Mailpit) | Mail server for assessment emails. Empty `SMTP_HOST` turns emails off. All `SMTP_*` values are also in **Settings → Email**. |
+| `SMTP_SECURE` | api, worker | no | `false` | `true` for TLS from the start (port 465). `false` uses STARTTLS when offered (587). |
+| `SMTP_USER` / `SMTP_PASS` | api, worker | if the server needs it | empty / **secret** | Mail server sign-in. |
+| `SMTP_FROM` | api, worker | no | `Bai-Tanaw <no-reply@tanaw.local>` | Sender of assessment emails. |
+| `NOTIFY_EMAIL_TO` | api, worker | no | empty | Extra recipients, comma-separated. The person who started the run always gets the email. |
 | `SMTP_DOCKER_HOST` | Docker worker | no | `mailpit` | Real mail server host for the Docker worker (inside Docker, `127.0.0.1` is the container). |
-| `SETTINGS_ENCRYPTION_KEY` | api, worker | **yes** | random, 32+ characters | Encrypts the AI key saved in Settings (**secret**). If it changes, paste the AI key again. |
-| `OLLAMA_URL` | worker | for Ollama | `http://localhost:11434` | Only if Settings uses a local Ollama model. |
-| `AI_DAILY_LIMIT` | api, worker | no | `20` | AI calls per user per day. |
-| `AI_MAX_INPUT_CHARS` | worker | no | `12000` | Most scan output sent to the AI at once. |
+| `SETTINGS_ENCRYPTION_KEY` | api, worker | **yes** | random, 32+ characters | Encrypts the AI key and SMTP password saved in Settings (**secret**). If it changes, enter them again. |
+| `OLLAMA_URL` | worker | for Ollama | `http://localhost:11434` | Only if Settings uses a local Ollama model. Also in **Settings → AI**. |
+| `AI_DAILY_LIMIT` | api, worker | no | `20` | AI calls per user per day. Also in **Settings → AI**. |
+| `AI_MAX_INPUT_CHARS` | worker | no | `12000` | Most scan output sent to the AI at once. Also in **Settings → AI**. |
 | `STORAGE_DRIVER` / `STORAGE_LOCAL_DIR` | api, worker | no | `local` / `./storage` | Where raw reports and evidence files are kept. |
-| `MAX_IMPORT_SIZE_MB` | api | no | `5` | Largest report or evidence file you can upload. |
+| `MAX_IMPORT_SIZE_MB` | api | no | `5` | Largest report or evidence file you can upload. Also in **Settings → Scanning**. |
 | `NEXT_PUBLIC_API_URL` | website (at build time) | no | `http://localhost:4000/api` | Where the browser finds the API. |
 
 The AI provider, model and key are **not** in `.env`: an admin sets them on the **Settings** page.

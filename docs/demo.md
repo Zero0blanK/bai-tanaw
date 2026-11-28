@@ -35,7 +35,7 @@ npm run demo:up
 npm run demo:seed
 ```
 
-`demo:up` builds and starts postgres, redis, zap, api, worker and web (`docker compose --profile app up -d --build`).
+`demo:up` builds and starts postgres, redis, zap, mailpit, api, worker and web (`docker compose --profile app up -d --build`).
 The API applies migrations on start. `demo:seed` creates the first admin (it does nothing if one exists). The first
 build takes several minutes; the ZAP image alone is over 1 GB.
 
@@ -89,14 +89,15 @@ Sign in as the assessor. Each step names the page and what to point out.
 |---|---|---|---|
 | 1 | Define scope | **Targets → New**: name "Bayaw Jobs (local)", base URL `http://host.docker.internal:8787`, authorization note, test window covering today | `https://example.com` is refused with 403: the allowlist |
 | 2 | | Scope rules: in-scope `PORT_RANGE 8787`; out-of-scope `URL http://host.docker.internal:8787/api/admin` | Scope tester: `/api/admin/users` → blocked, `/api/jobs` → allowed |
-| 3 | Reconnaissance + scanning | Target page → **Run full assessment** | One click runs HTTP check, DNS, OpenAPI, Nmap (target port included) and ZAP within scope; the track fills step by step. Out-of-scope tools are skipped, not forced |
+| 3 | Reconnaissance + scanning | Target page → **Scan options**: show the Nmap timing, the safe flag list and the ZAP add-ons; **Save options**. Then **Run full assessment** | One click runs HTTP check, DNS, OpenAPI, Nmap (target port included) and ZAP within scope; the track fills step by step and the **Live log** shows each request, Nmap's progress and the URLs ZAP finds. Out-of-scope tools are skipped, not forced. The options are locked while it runs, and **Abort** stops it |
 | 4 | Security assessment | Watch **Findings** fill up | Each finished scan becomes "Tool rule" findings (missing headers, cookie flags, CORS, open ports, ZAP alerts), never duplicated on a re-run |
 | 5 | AI analysis | Nothing to click | The AI reads each finished scan on its own and adds what the rules missed, marked "AI suggestion, not verified" and citing its evidence |
 | 6 | | Scan detail | The AI status and token use per scan; **Re-run AI** exists for scans that finished before a key was saved |
 | 7 | Verification | Finding → add evidence (HTTP exchange or screenshot) → **Confirm** with a CVSS vector; **Reject** one with notes | Confirm needs severity, CVSS and evidence; the history keeps every decision |
 | 8 | Risk assessment | Finding → **Suggest fix** → accept the draft | The draft is never applied on its own; the assessor accepts or edits it |
 | 9 | Report | **Dashboard**, then **Report** → Print to PDF | Only CONFIRMED and FIXED findings, with evidence and remediation |
-| 10 | | Sign in as admin → **Audit log** | Scope blocks, scans, AI requests (automatic ones marked `auto`), verifications, report export |
+| 10 | | Sign in as admin → **Audit log** | Scope blocks, scans, aborts, AI requests (automatic ones marked `auto`), verifications, settings changes, report export |
+| 11 | | Open Mailpit at <http://localhost:8025> | The result email the worker sent when the run finished |
 
 Have a manual finding ready for the categories the tools can't judge (authentication and access control, e.g. a
 WSTG-ATHZ test done by hand with a test account). Use **Findings → New** and attach the HTTP exchange as evidence.
@@ -135,5 +136,6 @@ with `SEED_ADMIN_*` from `.env`, so it only works while the admin still has that
 | Scans of `localhost:8787` fail to connect | Register the target as `http://host.docker.internal:8787`, not `localhost`. |
 | `This host is not on the assessment allowlist` for `host.docker.internal` | Add it to `ASSESSMENT_ALLOWED_HOSTS` in `.env`, then `docker compose up -d api worker`. |
 | ZAP scan fails right after start | ZAP needs about a minute; wait for `healthy` in `docker compose ps`. A changed `ZAP_API_KEY` needs `docker compose up -d zap worker`. |
-| AI buttons answer `503` after a `.env` change | `SETTINGS_ENCRYPTION_KEY` changed, so the stored key can't be decrypted. Paste it again in **Settings**. |
+| AI buttons answer `503` after a `.env` change | `SETTINGS_ENCRYPTION_KEY` changed, so the stored key can't be decrypted. Paste it again in **Settings → AI**. |
+| No result email in Mailpit | **Settings → Email** must be on; **Send test** checks the mail server. The Docker worker sends to the `mailpit` container unless `SMTP_DOCKER_HOST` is set. |
 | Sign-in works but every page bounces to login | `CORS_ORIGIN` must match the web address exactly, port included. |

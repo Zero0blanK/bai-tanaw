@@ -17,7 +17,11 @@ flowchart LR
     WK -->|"Nmap (execFile)"| T["Target<br/>(allowlisted hosts only)"]
     WK -->|"ZAP API"| ZAP["ZAP daemon"] --> T
     WK -->|"HTTP / DNS / OpenAPI"| T
-    WK -->|"redacted prompt"| AI["OpenRouter, OpenAI or Ollama"]
+    WK -->|"redacted prompt"| AI["OpenRouter, OpenAI,<br/>Cloudflare Workers AI or Ollama"]
+    WK -->|"result email (SMTP)"| MAIL["Mail server<br/>(Mailpit in development)"]
+    API -->|"ZAP add-ons"| ZAP
+    WK -->|"live log lines"| R
+    R -->|"live log stream (SSE)"| API
     API --> FS[("storage/")]
     WK --> FS
 ```
@@ -25,12 +29,14 @@ flowchart LR
 | Component | Folder | Job |
 |---|---|---|
 | web | `apps/web` | Assessor UI: targets, scope, scans, findings, verification, AI drafts, dashboard, report (PDF via print) |
-| api | `apps/api` | REST API under `/api`: auth, roles, scope checks, imports, findings, verification, dashboard, report; queues work |
-| worker | `apps/worker` | Runs queued jobs: HTTP check, DNS, OpenAPI, Nmap, ZAP, and the two AI features |
+| api | `apps/api` | REST API under `/api`: auth, roles, scope checks, imports, findings, verification, dashboard, report, settings, abort; queues work and streams the live log |
+| worker | `apps/worker` | Runs queued jobs: HTTP check, DNS, OpenAPI, Nmap, ZAP, and the two AI features; writes the live log, sends the result email, closes jobs whose worker died |
 | shared | `packages/shared` | One source of truth: enums, Zod schemas, `checkScope`, CVSS; `@tanaw/shared/node` has parsers, `redact()`, storage |
 | PostgreSQL | Docker | All data ([schema.md](schema.md)) |
-| Redis | Docker | Job queue (`tanaw-assessment`) |
-| ZAP | Docker | OWASP ZAP daemon, reachable only from the worker |
+| Redis | Docker | Job queue (`tanaw-assessment`), live log lines (last 300 per scan, 7 days), abort flags, one-email-per-run claims |
+| ZAP | Docker | OWASP ZAP daemon; add-ons live in the `zaphome` volume |
+| Mailpit | Docker | Catches the result emails in development (web UI on port 8025) |
+| Nmap image | `infra/nmap` | Optional: the development worker runs Nmap in it (`NMAP_DOCKER_IMAGE`) when Nmap isn't installed |
 | storage | `storage/` (volume) | Raw tool output, imported reports, evidence files |
 
 ## 2. Request chain (API)
@@ -96,7 +102,22 @@ sequenceDiagram
 ```
 
 "Run full assessment" (`POST /targets/:id/scans/all`) creates one scan + job per tool in a single transaction, all
-sharing a `batch_id`; a tool whose requests fall outside scope is skipped and audited while the others run.
+sharing a `batch_id`; a tool whose requests fall outside scope (or whose options the server refuses) is skipped and
+audited while the others run. Without options in the request it uses the target's saved scan options
+(`GET/PUT /targets/:id/scan-options`, stored in `app_settings`, refused with `409` while the target is scanning).
+
+- **Live log.** The worker appends short, redacted, numbered lines per scan to Redis. `GET
+  /targets/:id/assessment/logs/stream` is a server-sent events stream: the lines so far, then each new one about a
+  second after it is written. The web reads it with the session's token and reconnects on its own.
+- **Abort.** `POST /targets/:id/assessment/abort` removes jobs that haven't started from the queue, sets an abort flag
+  for running scans (the worker checks it every 2 s: Nmap is killed, ZAP stops and the daemon's scans are stopped), and
+  records every unfinished scan and job as aborted. The worker never overwrites an aborted scan and rolls back results
+  that arrive after it.
+- **Result email.** After each job the worker checks whether every scan and AI reading of the run is done; if so it
+  emails a summary once (a Redis claim stops two jobs sending it twice).
+- **A worker that dies mid-job.** BullMQ fails the stalled job; the worker then marks the job and its scan FAILED with
+  the reason, and at start-up it closes open jobs BullMQ already failed or lost. Every ZAP run starts by switching all
+  scan rules back on, so a run that died with rules switched off can't affect later ones.
 
 Tool jobs run once (a second scan is noise on the target). AI jobs retry once on provider errors or malformed replies.
 If Redis is down the API answers `503` and marks the scan and job FAILED instead of leaving them queued forever.
@@ -108,12 +129,15 @@ If Redis is down the API answers `503` and marks the scan and job FAILED instead
 | HTTP check | `fetch` without following redirects, 15 s timeout: 8 security headers, disclosure headers, cookie flags (never values), CORS probe with a foreign Origin, HTTP→HTTPS redirect (only if plain HTTP is in scope) | HEADER, COOKIE, CORS, REDIRECT |
 | DNS | `node:dns/promises`: A, AAAA, CNAME, MX, TXT, NS, CAA | DNS_RECORD |
 | OpenAPI | Fetches the spec, lists method, path, auth requirement, admin routes | ENDPOINT |
-| Nmap | `execFile` with `-sV -T3 -Pn --max-retries 2 -p <ports> -oX - -- <host>`; host and ports validated first; max 1024 ports | PORT, SERVICE |
-| ZAP | Daemon API, one run at a time: new session, context limited to the scan URL, spider (context + subtree only), wait for passive scanning, Traditional JSON report, keep only in-scope instances, redact | ALERT |
-| Imports | Nmap XML or ZAP JSON upload (≤ 5 MB). Every host, port and ZAP instance URI must be in scope or nothing is stored | as above |
+| Nmap | `execFile` with `[-sV] -T<2-4> -Pn --max-retries 2 [allowlisted flags] -p <ports> -oX - -- <host>` (optionally inside the `tanaw-nmap` Docker image); host, ports, timing and flags validated in the API and again in the worker; max 1024 ports; `--stats-every 5s` progress read from the XML stream for the live log | PORT, SERVICE |
+| ZAP | Daemon API, one run at a time: all rules on, then the excluded add-ons' rules off for this run (restored after), new session, context limited to the scan URL, spider (context + subtree only, chosen time and depth), optional active scan, wait for passive scanning, Traditional JSON report, keep only in-scope instances, redact | ALERT |
+| Imports | Nmap XML or ZAP JSON upload (≤ the import limit, 5 MB by default). Every host, port and ZAP instance URI must be in scope or nothing is stored | as above |
 
-No tool attacks the target: Nmap runs no scripts, ZAP's active scan is off unless `ZAP_ACTIVE_SCAN_ENABLED=true`
-(instructor approval only).
+Users choose Nmap options from a fixed allowlist only: `--script` takes categories, and external, intrusive, brute,
+dos, exploit and malware scripts are always excluded; flags that write or read files or widen the ports are refused.
+ZAP's active scan is refused unless `ZAP_ACTIVE_SCAN_ENABLED=true` (instructor approval only). Which add-on each ZAP
+rule belongs to comes from `packages/shared/src/zapRuleAddons.ts`, generated once from zaproxy.org by
+`npm run zap:rules`; scans never contact zaproxy.org.
 
 ## 6. AI pipeline
 
@@ -127,7 +151,8 @@ Two features, both through `askJson()` in `apps/worker/src/ai/provider.ts`:
 
 Every call: `redact()` → cap at `AI_MAX_INPUT_CHARS` → SHA-256 of what is sent → wrap in `<tool_output>` (with any such
 tags removed from the data) → OpenRouter or OpenAI Structured Outputs (strict JSON schema), or Ollama → Zod validation →
-stored in `ai_analyses`. Prompts are in `apps/worker/src/ai/prompts/` (owned by the AI integration role).
+stored in `ai_analyses`. The providers: OpenRouter, OpenAI and Cloudflare Workers AI (its OpenAI-compatible endpoint,
+scoped to an account ID) through Chat Completions, or Ollama. Prompts are in `apps/worker/src/ai/prompts/` (owned by the AI integration role).
 
 Every finding also gets automatic suggestions the assessor can accept: a CVSS v3.1 vector and score (tool rules use
 fixed vectors; the AI's vector is re-scored by Bai-Tanaw and dropped if invalid), a remediation (rule text, ZAP's solution
@@ -137,6 +162,21 @@ The provider, model and API key are chosen by an admin on the Settings page, not
 API encrypts it with AES-256-GCM under a key derived by scrypt from `SETTINGS_ENCRYPTION_KEY` (fresh salt and IV per
 save, authenticated data bound to the setting) and stores only the ciphertext and the last 4 characters. The worker
 decrypts it per job. No endpoint returns it, and the audit log records only that it changed.
+
+### Settings
+
+Admins change these in **Settings** without a restart; a saved value wins over `.env`, which stays the default. Both
+apps read them per request or job through `resolveRuntimeSettings` / `resolveEmailSettings` in `@tanaw/shared/node`.
+
+| Tab | What | Stored |
+|---|---|---|
+| AI | Provider, model, API key (Cloudflare: account ID); daily cap, input size, Ollama URL | `app_settings` `ai` (key encrypted) and `runtime` |
+| Scanning | Nmap default ports, tool time limit, ZAP spider maximum, jobs at once, import size; each with a hard range | `app_settings` `runtime` |
+| Email | SMTP host, port, TLS, user, password, sender, extra recipients; replaces the `.env` ones until reset | `app_settings` `email` (password encrypted) |
+| ZAP add-ons | Install (also several at once) or remove add-ons through the daemon's API | ZAP's `zaphome` volume |
+
+Secrets, service addresses, `ASSESSMENT_ALLOWED_HOSTS` and `ZAP_ACTIVE_SCAN_ENABLED` stay in `.env` on purpose, so an
+admin account alone can never widen what Bai-Tanaw may scan or attack.
 
 | OWASP Top 10 for LLM Applications 2025 | Control in Bai-Tanaw |
 |---|---|
@@ -156,10 +196,11 @@ decrypts it per job. No endpoint returns it, and the audit log records only that
 | Auth | bcrypt passwords, 15-min JWT access token held in memory, httpOnly `SameSite=Strict` refresh cookie scoped to `/api/auth`, rotation with reuse detection, lockout after 5 failures (a wrong current password on password change counts too), per-IP login rate limit, users re-checked on every request; changing the password revokes every session |
 | Access control | Role checks on every route; admins can't remove themselves or the last admin |
 | Input | Zod on every body, query and param; uploads size-limited and typed by their bytes |
-| Shell | Nmap via `execFile` with an argument array; host/port regexes; `--` before the host |
+| Shell | Nmap via `execFile` with an argument array; host/port regexes; extra flags from an allowlist only, parsed in the API and again in the worker; `--` before the host; the Docker image name is validated too |
 | Secrets & data | Only `.env.example` in git; secrets validated at startup (production rejects examples); logs scrub secret-looking keys; evidence and ZAP output redacted before storage |
 | Headers | Helmet on the API, strict security headers on the web, evidence files served with `nosniff` and a sandbox CSP |
-| Audit | Logins (success, failure, lockout), token reuse, user changes, targets, scope rules, scope blocks, scans, imports, AI requests, findings, verifications, remediation, evidence, report exports |
+| Audit | Logins (success, failure, lockout), token reuse, user changes, targets, scope rules, scope blocks, scans, aborts, imports, AI requests, findings, verifications, remediation, evidence, settings changes (never secret values), report exports |
+| Live log | Lines are short status text, never tool output or secrets, and are redacted again before they are stored |
 | Human in the loop | Only `PATCH /findings/:id/verify` changes status; confirming needs severity, CVSS and evidence |
 
 ## 8. Decisions
