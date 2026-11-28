@@ -4,8 +4,10 @@
 // both send it.
 
 import type { Prisma } from '@prisma/client';
+import type { EmailSettings } from '@tanaw/shared/node';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { env } from '../config/env.js';
+import { loadEmail } from '../config/runtime.js';
 import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { createRedisConnection } from '../config/redis.js';
@@ -28,24 +30,29 @@ const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'UNRATED'] as c
 const CLAIM_TTL_SECONDS = 30 * 24 * 3600;
 const SMTP_TIMEOUT_MS = 30_000;
 
-let transport: Transporter | undefined;
-function getTransport(): Transporter {
-  transport ??= nodemailer.createTransport({
-    host: env.SMTP_HOST,
-    port: env.SMTP_PORT,
-    secure: env.SMTP_SECURE,
-    ...(env.SMTP_USER ? { auth: { user: env.SMTP_USER, pass: env.SMTP_PASS ?? '' } } : {}),
+/** A transport for the settings in use now (Settings → Email, else .env), closed after the one email. */
+function createTransport(s: EmailSettings): Transporter {
+  return nodemailer.createTransport({
+    host: s.host ?? undefined,
+    port: s.port,
+    secure: s.secure,
+    ...(s.user ? { auth: { user: s.user, pass: s.pass ?? '' } } : {}),
     connectionTimeout: SMTP_TIMEOUT_MS,
     greetingTimeout: SMTP_TIMEOUT_MS,
     socketTimeout: SMTP_TIMEOUT_MS,
   });
-  return transport;
 }
 
 let redis: ReturnType<typeof createRedisConnection> | undefined;
 const defaultDeps: NotifyDeps = {
   async send(mail) {
-    await getTransport().sendMail({ from: env.SMTP_FROM, to: mail.to, subject: mail.subject, text: mail.text });
+    const { settings } = await loadEmail();
+    const transport = createTransport(settings);
+    try {
+      await transport.sendMail({ from: settings.from, to: mail.to, subject: mail.subject, text: mail.text });
+    } finally {
+      transport.close();
+    }
   },
   async claim(batchId) {
     redis ??= createRedisConnection();
@@ -54,8 +61,6 @@ const defaultDeps: NotifyDeps = {
 };
 
 export async function closeAssessmentEmail(): Promise<void> {
-  transport?.close();
-  transport = undefined;
   await redis?.quit();
   redis = undefined;
 }
@@ -71,7 +76,8 @@ function batchIdOf(params: Prisma.JsonValue | null): string | null {
 
 /** Called after every job. Sends the email only when this job was the last open part of an assessment run. */
 export async function notifyAssessmentDone(jobId: string, deps: NotifyDeps = defaultDeps): Promise<NotifyOutcome> {
-  if (!env.SMTP_HOST) return { sent: false, reason: 'SMTP_HOST is not set' };
+  const email = await loadEmail();
+  if (!email.settings.enabled || !email.settings.host) return { sent: false, reason: email.problem ?? 'assessment emails are off' };
 
   const job = await prisma.job.findUnique({ where: { id: jobId }, select: { type: true, ref_id: true } });
   if (!job) return { sent: false, reason: 'job not found' };
@@ -102,7 +108,7 @@ export async function notifyAssessmentDone(jobId: string, deps: NotifyDeps = def
   const aiOpen = await prisma.job.count({ where: { type: 'INTERPRET', ref_id: { in: scanIds }, status: { in: ['WAITING', 'ACTIVE'] } } });
   if (aiOpen > 0) return { sent: false, reason: 'AI still reading results' };
 
-  const to = [...new Set([...(first.starter?.is_active ? [first.starter.email] : []), ...env.NOTIFY_EMAIL_TO].map((e) => e.toLowerCase()))];
+  const to = [...new Set([...(first.starter?.is_active ? [first.starter.email] : []), ...email.settings.notify_to].map((e) => e.toLowerCase()))];
   if (to.length === 0) return { sent: false, reason: 'no recipient' };
 
   if (!(await deps.claim(batchId))) return { sent: false, reason: 'already sent' };

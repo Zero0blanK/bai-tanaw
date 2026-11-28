@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { openApiCandidates, scopeRequestsForScan, type ScanParams, type ScanResultInput } from '@tanaw/shared';
 import { storageKeys } from '@tanaw/shared/node';
 import { env } from '../config/env.js';
+import { runtime } from '../config/runtime.js';
 import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { storage } from '../config/storage.js';
@@ -46,6 +47,8 @@ async function runTool(
   target: { base_url: string; scope_rules: Array<{ asset_type: string; value: string; in_scope: boolean }> },
 ): Promise<ToolOutput<ScanResultInput>> {
   const onProgress = (msg: string) => void scanLog(scanId, 'info', msg);
+  const limits = await runtime();
+  const timeoutMs = limits.tool_timeout_minutes * 60_000;
   switch (tool) {
     case 'HTTP_CHECK':
       return deps.httpCheck(params.url as string, { allows: (r) => guard.allows(r), onProgress });
@@ -64,7 +67,7 @@ async function runTool(
       const out = await deps.nmap(params.host as string, params.ports as string, {
         bin: env.NMAP_BIN,
         dockerImage: env.NMAP_DOCKER_IMAGE,
-        timeoutMs: env.TOOL_TIMEOUT_MS,
+        timeoutMs,
         timing: params.nmap?.timing,
         versionDetection: params.nmap?.version_detection,
         onProgress,
@@ -79,12 +82,12 @@ async function runTool(
         apiUrl: env.ZAP_API_URL,
         apiKey: env.ZAP_API_KEY,
         // The server's limits win over what was stored with the scan.
-        spiderMaxMinutes: Math.min(params.zap?.spider_minutes ?? env.ZAP_SPIDER_MAX_MINUTES, env.ZAP_SPIDER_MAX_MINUTES),
+        spiderMaxMinutes: Math.min(params.zap?.spider_minutes ?? limits.zap_spider_max_minutes, limits.zap_spider_max_minutes),
         maxDepth: params.zap?.max_depth,
         excludeAddons: params.zap?.exclude_addons,
         onProgress,
         activeScan: env.ZAP_ACTIVE_SCAN_ENABLED && (params.zap?.active_scan ?? true),
-        timeoutMs: env.TOOL_TIMEOUT_MS,
+        timeoutMs,
         allows: (r) => guard.allows(r),
       });
     default:

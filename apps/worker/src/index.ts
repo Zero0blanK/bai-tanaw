@@ -8,6 +8,7 @@ import { logger } from './config/logger.js';
 import { prisma } from './config/prisma.js';
 import { createRedisConnection } from './config/redis.js';
 import { processJob } from './jobs/processJob.js';
+import { runtime } from './config/runtime.js';
 import { closeAssessmentEmail } from './lib/assessmentEmail.js';
 import { failOrphanedJob, recoverOrphanedJobs } from './lib/recovery.js';
 import { closeScanLog } from './lib/scanLog.js';
@@ -36,6 +37,19 @@ worker.on('ready', () => {
     logger.warn('ASSESSMENT_ALLOWED_HOSTS is empty: every tool run will be blocked');
   }
 });
+// Settings → Scanning can change how many jobs run at once; apply it without a restart.
+const CONCURRENCY_CHECK_MS = 30_000;
+const concurrencyTimer = setInterval(() => {
+  void runtime()
+    .then(({ worker_concurrency: n }) => {
+      if (n !== worker.concurrency) {
+        worker.concurrency = n;
+        logger.info('Worker concurrency changed', { concurrency: n });
+      }
+    })
+    .catch((error: unknown) => logger.warn('Could not read worker concurrency', { error: (error as Error).message }));
+}, CONCURRENCY_CHECK_MS);
+
 worker.on('failed', (job, err) => {
   logger.error('Job failed', { bull_job_id: job?.id, error: err.message });
   // processJob records its own failures; a job BullMQ gives up on (stalled too often: its worker died) isn't.
@@ -61,6 +75,7 @@ worker.on('ready', () => {
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('Shutting down', { signal });
+  clearInterval(concurrencyTimer);
   await worker.close();
   await closeQueue();
   await closeAssessmentEmail();

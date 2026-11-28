@@ -5,6 +5,7 @@
 import { AUTO_INTERPRET_TOOLS, startOfManilaDay } from '@tanaw/shared';
 import { AI_SETTINGS_KEY, resolveAiSettings } from '@tanaw/shared/node';
 import { env } from '../config/env.js';
+import { runtime } from '../config/runtime.js';
 import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { enqueueJob } from './queue.js';
@@ -31,7 +32,7 @@ export async function queueAutoInterpret(scan: AutoInterpretScan, enqueue = enqu
   const used = await prisma.job.count({
     where: { created_by: scan.actor_id, type: { in: ['INTERPRET', 'REMEDIATE'] }, created_at: { gte: startOfManilaDay() } },
   });
-  if (used >= env.AI_DAILY_LIMIT) return { queued: false, reason: 'daily AI limit reached' };
+  if (used >= (await runtime()).ai_daily_limit) return { queued: false, reason: 'daily AI limit reached' };
 
   const job = await prisma.job.create({ data: { type: 'INTERPRET', ref_id: scan.id, created_by: scan.actor_id } });
   try {

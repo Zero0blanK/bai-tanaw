@@ -7,6 +7,7 @@ import type { AiProvider } from '@tanaw/shared';
 import { AI_SETTINGS_KEY, resolveAiSettings } from '@tanaw/shared/node';
 import type { z } from 'zod';
 import { env } from '../config/env.js';
+import { runtime } from '../config/runtime.js';
 import { logger } from '../config/logger.js';
 import { prisma } from '../config/prisma.js';
 import { AiBadOutputError, AiNotConfiguredError, AiProviderError } from './errors.js';
@@ -52,7 +53,7 @@ export interface ProviderConfig {
 
 /** Reads Settings from the database and decrypts the key. Called per job, so a new key applies at once. */
 export async function loadProviderConfig(): Promise<ProviderConfig> {
-  const row = await prisma.appSetting.findUnique({ where: { key: AI_SETTINGS_KEY } });
+  const [row, limits] = await Promise.all([prisma.appSetting.findUnique({ where: { key: AI_SETTINGS_KEY } }), runtime()]);
   const resolved = resolveAiSettings(row, env.SETTINGS_ENCRYPTION_KEY);
   return {
     provider: resolved.provider,
@@ -60,8 +61,8 @@ export async function loadProviderConfig(): Promise<ProviderConfig> {
     accountId: resolved.accountId,
     apiKey: resolved.apiKey,
     problem: resolved.problem,
-    ollamaUrl: env.OLLAMA_URL,
-    maxInputChars: env.AI_MAX_INPUT_CHARS,
+    ollamaUrl: limits.ollama_url,
+    maxInputChars: limits.ai_max_input_chars,
   };
 }
 
