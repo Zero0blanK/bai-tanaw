@@ -14,3 +14,15 @@ export {
   type AiSettingsRow,
   type ResolvedAiSettings,
 } from './aiSettings.js';
+export {
+  EMAIL_PASS_PURPOSE,
+  EMAIL_SETTINGS_KEY,
+  encryptSmtpPass,
+  resolveEmailSettings,
+  resolveRuntimeSettings,
+  RUNTIME_SETTINGS_KEY,
+  type EmailSettings,
+  type ResolvedEmailSettings,
+  type ResolvedRuntimeSettings,
+  type RuntimeSettings,
+} from './runtimeSettings.js';

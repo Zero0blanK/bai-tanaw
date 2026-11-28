@@ -1,4 +1,4 @@
-import { AiSettingsBody } from '@tanaw/shared';
+import { AiSettingsBody, EmailSettingsBody, RuntimeSettingsBody, TestEmailBody } from '@tanaw/shared';
 import type { Request, Response } from 'express';
 import { settingService } from '../services/setting.service.js';
 import { zapAddonService } from '../services/zapAddon.service.js';
@@ -17,6 +17,30 @@ export const settingController = {
 
   async testAi(_req: Request, res: Response) {
     ok(res, await settingService.testAi());
+  },
+
+  async getRuntime(_req: Request, res: Response) {
+    ok(res, await settingService.getRuntime());
+  },
+
+  async updateRuntime(req: Request, res: Response) {
+    ok(res, await settingService.updateRuntime(RuntimeSettingsBody.parse(req.body), currentActor(req)), 'Settings saved');
+  },
+
+  async getEmail(_req: Request, res: Response) {
+    ok(res, await settingService.getEmail());
+  },
+
+  async updateEmail(req: Request, res: Response) {
+    ok(res, await settingService.updateEmail(EmailSettingsBody.parse(req.body), currentActor(req)), 'Email settings saved');
+  },
+
+  async resetEmail(req: Request, res: Response) {
+    ok(res, await settingService.resetEmail(currentActor(req)), 'Email settings reset to .env');
+  },
+
+  async testEmail(req: Request, res: Response) {
+    ok(res, await settingService.testEmail(TestEmailBody.parse(req.body).to, currentActor(req)));
   },
 
   async listZapAddons(_req: Request, res: Response) {

@@ -94,6 +94,55 @@ export const AiSettingsBody = z
   })
   .refine((b) => !(b.api_key && b.clear_key), { path: ['clear_key'], message: 'send a new key or clear it, not both' });
 
+/**
+ * Runtime limits an admin can change in Settings. Each field: a value overrides .env; null resets it to .env; left
+ * out keeps what is saved. The ranges are hard limits, whatever is saved.
+ */
+export const RuntimeSettingsBody = z
+  .object({
+    nmap_default_ports: portSpec.nullable().optional(),
+    tool_timeout_minutes: z.number().int().min(1).max(60).nullable().optional(),
+    zap_spider_max_minutes: z.number().int().min(1).max(60).nullable().optional(),
+    worker_concurrency: z.number().int().min(1).max(10).nullable().optional(),
+    max_import_size_mb: z.number().int().min(1).max(50).nullable().optional(),
+    ai_daily_limit: z.number().int().min(0).max(1000).nullable().optional(),
+    ai_max_input_chars: z.number().int().min(1000).max(100_000).nullable().optional(),
+    ollama_url: z
+      .url({ protocol: /^https?$/, message: 'Ollama URL must be an http(s) URL' })
+      .max(300)
+      .nullable()
+      .optional(),
+  })
+  .strict();
+
+const smtpHost = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .regex(/^[A-Za-z0-9.-]+$|^\[[0-9A-Fa-f:.]+\]$/, 'SMTP host must be a host name or IP address');
+
+/** Assessment email settings. Once saved they replace the SMTP settings from .env until reset. */
+export const EmailSettingsBody = z
+  .object({
+    enabled: z.boolean(),
+    host: smtpHost.nullable(),
+    port: z.number().int().min(1).max(65535),
+    /** true = TLS from the first byte (465); false = STARTTLS when the server offers it (587). */
+    secure: z.boolean(),
+    user: z.string().trim().max(200).nullable(),
+    /** Write-only. Left out keeps the stored password. */
+    pass: z.string().min(1).max(512).optional(),
+    clear_pass: z.boolean().optional(),
+    from: z.string().trim().min(3).max(200),
+    notify_to: z.array(z.email('each extra recipient must be an email address')).max(20),
+  })
+  .strict()
+  .refine((b) => !(b.pass && b.clear_pass), { path: ['clear_pass'], message: 'send a new password or clear it, not both' })
+  .refine((b) => !b.enabled || Boolean(b.host), { path: ['host'], message: 'an SMTP host is needed to send email' });
+
+export const TestEmailBody = z.object({ to: z.email('enter the address to send the test email to') }).strict();
+
 export const CreateUserBody = z.object({
   email: z.email('Enter a valid email address').trim().toLowerCase().max(254),
   name: z.string('Enter a name').trim().min(2, 'Name must be at least 2 characters').max(120, 'Name must be at most 120 characters'),
@@ -284,6 +333,8 @@ export const DashboardQuery = z.object({ target_id: uuid('target_id').optional()
 export type LoginInput = z.infer<typeof LoginBody>;
 export type ChangePasswordInput = z.infer<typeof ChangePasswordBody>;
 export type AiSettingsInput = z.infer<typeof AiSettingsBody>;
+export type RuntimeSettingsInput = z.infer<typeof RuntimeSettingsBody>;
+export type EmailSettingsInput = z.infer<typeof EmailSettingsBody>;
 export type CreateUserInput = z.infer<typeof CreateUserBody>;
 export type UpdateUserInput = z.infer<typeof UpdateUserBody>;
 export type CreateTargetInput = z.infer<typeof CreateTargetBody>;

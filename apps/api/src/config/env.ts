@@ -38,7 +38,25 @@ const EnvSchema = z.object({
   ZAP_SPIDER_MAX_MINUTES: z.coerce.number().int().min(1).max(60).default(5),
 
   STORAGE_LOCAL_DIR: z.string().default('./storage'),
-  MAX_IMPORT_SIZE_MB: z.coerce.number().positive().max(50).default(5),
+  MAX_IMPORT_SIZE_MB: z.coerce.number().int().min(1).max(50).default(5),
+
+  // Worker values the API only shows as defaults in Settings (the worker reads its own copy).
+  TOOL_TIMEOUT_MS: z.coerce.number().int().min(60_000).max(3_600_000).default(900_000),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+  AI_MAX_INPUT_CHARS: z.coerce.number().int().min(1000).max(100_000).default(12_000),
+  OLLAMA_URL: z.url().default('http://localhost:11434'),
+  // Assessment email defaults, used until an admin saves Settings → Email, and for its test email.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().min(3).default('Bai-Tanaw <no-reply@tanaw.local>'),
+  NOTIFY_EMAIL_TO: z
+    .string()
+    .default('')
+    .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean))
+    .pipe(z.array(z.email('NOTIFY_EMAIL_TO must be comma-separated email addresses')).max(20)),
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV !== 'production') return;
   for (const key of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'SETTINGS_ENCRYPTION_KEY'] as const) {

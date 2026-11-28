@@ -9,6 +9,10 @@ export const settingRepository = {
     });
   },
 
+  remove(key: string) {
+    return prisma.appSetting.deleteMany({ where: { key } });
+  },
+
   upsert(key: string, data: { value: Prisma.InputJsonValue; secret: string | null; secret_hint: string | null; updated_by: string | null }) {
     return prisma.appSetting.upsert({
       where: { key },

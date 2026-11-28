@@ -266,3 +266,81 @@ describe.skipIf(!hasTestDb)('ZAP add-ons for scans', () => {
     expect((await request(app).get('/api/zap/addons').set('authorization', `Bearer ${viewer}`)).status).toBe(403);
   });
 });
+
+describe.skipIf(!hasTestDb)('runtime and email settings', () => {
+  let app = createApp();
+  let admin: string;
+
+  beforeEach(async () => {
+    await resetDb();
+    app = createApp();
+    admin = (await login(app, (await createUser('ADMIN')).email)).token;
+  });
+  afterEach(() => vi.restoreAllMocks());
+  afterAll(() => prisma.$disconnect());
+
+  const as = (req: request.Test, bearer = admin) => req.set('authorization', `Bearer ${bearer}`);
+
+  it('overrides .env per field, resets a field with null, and applies at once', async () => {
+    const before = await as(request(app).get('/api/settings/runtime'));
+    expect(before.body.data.saved).toEqual({});
+    expect(before.body.data.effective).toEqual(before.body.data.defaults);
+
+    const saved = await as(request(app).put('/api/settings/runtime')).send({ ai_daily_limit: 0, nmap_default_ports: '80,8080', tool_timeout_minutes: 30 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.saved).toEqual({ ai_daily_limit: 0, nmap_default_ports: '80,8080', tool_timeout_minutes: 30 });
+    expect(saved.body.data.effective.ai_daily_limit).toBe(0);
+    // The AI cap reads the saved value on the next request.
+    expect((await as(request(app).get('/api/ai/usage'))).body.data).toMatchObject({ limit: 0, remaining: 0 });
+
+    const reset = await as(request(app).put('/api/settings/runtime')).send({ ai_daily_limit: null });
+    expect(reset.body.data.saved).toEqual({ nmap_default_ports: '80,8080', tool_timeout_minutes: 30 });
+    expect(reset.body.data.effective.ai_daily_limit).toBe(reset.body.data.defaults.ai_daily_limit);
+    expect((await prisma.auditLog.findFirstOrThrow({ where: { action: 'settings_updated' } })).metadata).toMatchObject({ setting: 'runtime' });
+  });
+
+  it('refuses values outside the hard limits and unknown fields', async () => {
+    for (const body of [
+      { tool_timeout_minutes: 61 },
+      { worker_concurrency: 0 },
+      { max_import_size_mb: 51 },
+      { nmap_default_ports: '80; rm -rf /' },
+      { ollama_url: 'file:///etc/passwd' },
+      { allowed_hosts: 'evil.example' },
+    ]) {
+      expect((await as(request(app).put('/api/settings/runtime')).send(body)).status, JSON.stringify(body)).toBe(400);
+    }
+  });
+
+  it('saves email settings with a write-only password, and resets to .env', async () => {
+    const body = { enabled: true, host: 'smtp.example.test', port: 587, secure: false, user: 'mailer', pass: 'smtp-secret-9f3a', from: 'Bai-Tanaw <a@b.test>', notify_to: ['lead@b.test'] };
+    const saved = await as(request(app).put('/api/settings/email')).send(body);
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ source: 'settings', enabled: true, host: 'smtp.example.test', pass_stored: true, pass_hint: '…9f3a', notify_to: ['lead@b.test'] });
+    expect(JSON.stringify(saved.body)).not.toContain('smtp-secret');
+    const row = await prisma.appSetting.findUniqueOrThrow({ where: { key: 'email' } });
+    expect(row.secret).toMatch(/^v1\./);
+    expect(JSON.stringify(row.value)).not.toContain('smtp-secret');
+    expect(JSON.stringify(await prisma.auditLog.findMany())).not.toContain('smtp-secret');
+
+    // Saving again without a password keeps it.
+    const { pass: _p, ...noPass } = body;
+    expect((await as(request(app).put('/api/settings/email')).send({ ...noPass, port: 2525 })).body.data).toMatchObject({ port: 2525, pass_stored: true });
+
+    expect((await as(request(app).put('/api/settings/email')).send({ ...noPass, host: null })).status).toBe(400);
+    expect((await as(request(app).delete('/api/settings/email'))).body.data.source).toBe('env');
+  });
+
+  it('reports a test email the mail server refused, without throwing', async () => {
+    await as(request(app).put('/api/settings/email')).send({ enabled: true, host: '127.0.0.1', port: 1, secure: false, user: null, from: 'Bai-Tanaw <a@b.test>', notify_to: [] });
+    const res = await as(request(app).post('/api/settings/email/test')).send({ to: 'me@b.test' });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ ok: false, detail: expect.stringMatching(/refused|reached/) });
+  });
+
+  it('is admin-only', async () => {
+    const assessor = (await login(app, (await createUser('ASSESSOR')).email)).token;
+    expect((await as(request(app).get('/api/settings/runtime'), assessor)).status).toBe(403);
+    expect((await as(request(app).get('/api/settings/email'), assessor)).status).toBe(403);
+  });
+});

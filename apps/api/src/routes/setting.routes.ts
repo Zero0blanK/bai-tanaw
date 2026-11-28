@@ -1,4 +1,4 @@
-import { AiSettingsBody } from '@tanaw/shared';
+import { AiSettingsBody, EmailSettingsBody, RuntimeSettingsBody, TestEmailBody } from '@tanaw/shared';
 import { Router } from 'express';
 import { settingController } from '../controllers/setting.controller.js';
 import { authenticate, requireRole, ROLE_GROUPS } from '../middlewares/auth.js';
@@ -12,6 +12,12 @@ export function createSettingRouter(): Router {
   router.get('/ai', settingController.getAi);
   router.put('/ai', validate({ body: AiSettingsBody }), settingController.updateAi);
   router.post('/ai/test', settingController.testAi);
+  router.get('/runtime', settingController.getRuntime);
+  router.put('/runtime', validate({ body: RuntimeSettingsBody }), settingController.updateRuntime);
+  router.get('/email', settingController.getEmail);
+  router.put('/email', validate({ body: EmailSettingsBody }), settingController.updateEmail);
+  router.delete('/email', settingController.resetEmail);
+  router.post('/email/test', validate({ body: TestEmailBody }), settingController.testEmail);
   router.get('/zap/addons', settingController.listZapAddons);
   router.post('/zap/addons', validate({ body: ZapAddonBulkBody }), settingController.installZapAddons);
   router.post('/zap/addons/:addonId', validate({ params: ZapAddonParams }), settingController.installZapAddon);

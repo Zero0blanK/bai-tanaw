@@ -2,7 +2,7 @@
 // can run (provider configured, input ready, under the daily cap) and records who asked.
 
 import { AUTO_INTERPRET_TOOLS, startOfManilaDay } from '@tanaw/shared';
-import { env } from '../config/env.js';
+import { runtime } from '../config/runtime.js';
 import { aiRepository, findingLookup } from '../repositories/ai.repository.js';
 import { jobRepository } from '../repositories/job.repository.js';
 import { scanRepository } from '../repositories/scan.repository.js';
@@ -29,8 +29,8 @@ export const aiService = {
 
   /** Today's AI calls for one user, plus whether AI is set up at all (no provider details for non-admins). */
   async usage(userId: string) {
-    const [used, ai] = await Promise.all([aiRepository.countJobsSince(userId, startOfManilaDay()), settingService.resolveAi()]);
-    return { used, limit: env.AI_DAILY_LIMIT, remaining: Math.max(0, env.AI_DAILY_LIMIT - used), configured: ai.configured };
+    const [used, ai, limits] = await Promise.all([aiRepository.countJobsSince(userId, startOfManilaDay()), settingService.resolveAi(), runtime()]);
+    return { used, limit: limits.ai_daily_limit, remaining: Math.max(0, limits.ai_daily_limit - used), configured: ai.configured };
   },
 
   async assertUnderDailyLimit(userId: string): Promise<void> {

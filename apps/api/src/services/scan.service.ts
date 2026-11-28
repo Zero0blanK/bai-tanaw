@@ -18,8 +18,9 @@ import {
   type StartScanInput,
   SCAN_LOG_MAX_LINES,
 } from '@tanaw/shared';
-import { parseNmapXml, parseZapJson, storageKeys } from '@tanaw/shared/node';
+import { parseNmapXml, parseZapJson, storageKeys, type RuntimeSettings } from '@tanaw/shared/node';
 import { env } from '../config/env.js';
+import { runtime } from '../config/runtime.js';
 import { storage } from '../config/storage.js';
 import { createToolFindings, findingRepository } from '../repositories/finding.repository.js';
 import { jobRepository } from '../repositories/job.repository.js';
@@ -43,26 +44,26 @@ async function loadTarget(targetId: string) {
 }
 
 /** Checks the ZAP options against what this server allows. Fails closed: active scans need explicit approval. */
-function zapOptions(zap: StartScanInput['zap']): Pick<ScanParams, 'zap'> {
+function zapOptions(zap: StartScanInput['zap'], limits: RuntimeSettings): Pick<ScanParams, 'zap'> {
   if (!zap) return {};
   if (zap.active_scan && !env.ZAP_ACTIVE_SCAN_ENABLED) {
     throw new BadRequestError('Active ZAP scans are turned off on this server (ZAP_ACTIVE_SCAN_ENABLED=false)');
   }
-  if (zap.spider_minutes !== undefined && zap.spider_minutes > env.ZAP_SPIDER_MAX_MINUTES) {
-    throw new BadRequestError(`The ZAP spider may run at most ${env.ZAP_SPIDER_MAX_MINUTES} minutes on this server`);
+  if (zap.spider_minutes !== undefined && zap.spider_minutes > limits.zap_spider_max_minutes) {
+    throw new BadRequestError(`The ZAP spider may run at most ${limits.zap_spider_max_minutes} minutes on this server`);
   }
   return { zap: { ...zap } };
 }
 
 /** Fills in defaults from the target and validates what each tool needs. */
-function buildParams(tool: StartScanInput['tool'], input: StartScanInput, baseUrl: string): ScanParams {
+function buildParams(tool: StartScanInput['tool'], input: StartScanInput, baseUrl: string, limits: RuntimeSettings): ScanParams {
   const base = parseHttpUrl(baseUrl);
   if (!base) throw new BadRequestError('Target base URL is invalid');
   switch (tool) {
     case 'HTTP_CHECK':
       return { url: input.url ?? baseUrl };
     case 'ZAP':
-      return { url: input.url ?? baseUrl, ...zapOptions(input.zap) };
+      return { url: input.url ?? baseUrl, ...zapOptions(input.zap, limits) };
     case 'OPENAPI':
       // Without a URL the worker searches the target's in-scope hosts for the spec; with one it uses only that.
       return input.url ? { url: input.url } : { url: `${base.origin}/api/docs/openapi.json`, discover: true };
@@ -70,7 +71,7 @@ function buildParams(tool: StartScanInput['tool'], input: StartScanInput, baseUr
       return { host: normalizeHost(input.host ?? base.hostname) };
     case 'NMAP': {
       const host = normalizeHost(input.host ?? base.hostname);
-      const ports = (input.ports ?? env.NMAP_DEFAULT_PORTS).replace(/\s+/g, '');
+      const ports = (input.ports ?? limits.nmap_default_ports).replace(/\s+/g, '');
       if (!isSafeNmapHost(host)) throw new BadRequestError('host must be a plain hostname or IPv4 address');
       if (!isSafeNmapPorts(ports)) throw new BadRequestError('ports must look like "80,443" or "8000-8100"');
       return { host, ports, ...(input.nmap ? { nmap: { ...input.nmap } } : {}) };
@@ -82,9 +83,9 @@ function buildParams(tool: StartScanInput['tool'], input: StartScanInput, baseUr
  * Nmap ports for a full run: the defaults plus the target's own port, keeping only ports the scope allows. A full
  * run shouldn't fail just because the default 80/443 sit outside a target that lives on :8787.
  */
-function fullRunPorts(target: Parameters<typeof checkScope>[0], host: string, requested: string | undefined): string | null {
+function fullRunPorts(target: Parameters<typeof checkScope>[0], host: string, requested: string | undefined, defaultPorts: string): string | null {
   const base = parseHttpUrl(target.base_url);
-  const wanted = requested ?? [env.NMAP_DEFAULT_PORTS, base?.port || (base?.protocol === 'https:' ? '443' : '80')].join(',');
+  const wanted = requested ?? [defaultPorts, base?.port || (base?.protocol === 'https:' ? '443' : '80')].join(',');
   const ports = expandPortSpec(wanted.replace(/\s+/g, ''));
   if (!ports) return null;
   const allowed = [...new Set(ports)].filter((port) => checkScope(target, { host, port }, env.ALLOWED_HOSTS).ok);
@@ -100,7 +101,7 @@ export const scanService = {
   /** Scope-checks, then creates the scan + job rows in one transaction and queues the job. Returns 202 data. */
   async start(targetId: string, input: StartScanInput, actor: Actor) {
     const target = await loadTarget(targetId);
-    const params = buildParams(input.tool, input, target.base_url);
+    const params = buildParams(input.tool, input, target.base_url, await runtime());
     const requests = scopeRequestsForScan(input.tool, params);
     if (!requests) throw new BadRequestError(`Too many ports: at most ${MAX_NMAP_PORTS} per Nmap run`);
 
@@ -136,6 +137,7 @@ export const scanService = {
     await scopeService.assertWithinTestWindow(target, actor);
     const base = parseHttpUrl(target.base_url);
     if (!base) throw new BadRequestError('Target base URL is invalid');
+    const limits = await runtime();
 
     const batchId = randomUUID();
     const planned: Array<{ tool: RunnableTool; params: ScanParams }> = [];
@@ -145,11 +147,11 @@ export const scanService = {
         let params: ScanParams;
         if (tool === 'NMAP') {
           const host = normalizeHost(base.hostname);
-          const ports = fullRunPorts(target, host, input.ports);
+          const ports = fullRunPorts(target, host, input.ports, limits.nmap_default_ports);
           if (!ports) throw new AuthorizationError('no port the scope allows');
-          params = buildParams('NMAP', { tool, host, ports, nmap: input.nmap }, target.base_url);
+          params = buildParams('NMAP', { tool, host, ports, nmap: input.nmap }, target.base_url, limits);
         } else {
-          params = buildParams(tool, { tool, url: tool === 'HTTP_CHECK' || tool === 'ZAP' ? input.url : undefined, zap: input.zap }, target.base_url);
+          params = buildParams(tool, { tool, url: tool === 'HTTP_CHECK' || tool === 'ZAP' ? input.url : undefined, zap: input.zap }, target.base_url, limits);
         }
         const requests = scopeRequestsForScan(tool, params);
         if (!requests) throw new BadRequestError('invalid parameters');
