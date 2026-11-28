@@ -14,6 +14,8 @@ import { useConfirm } from '@/components/ui/confirm';
 import { Field, Input, SearchInput, Select } from '@/components/ui/form';
 import { Table, Td, Th } from '@/components/ui/table';
 import { Tabs } from '@/components/ui/tabs';
+import { EmailSettingsCard } from '@/components/settings/email-settings';
+import { AI_LIMIT_FIELDS, RuntimeSettingsCard, SCANNING_FIELDS } from '@/components/settings/runtime-settings';
 import { useToast } from '@/components/ui/toast';
 import { useApi } from '@/hooks/useApi';
 import { api, errorMessage } from '@/lib/api';
@@ -423,7 +425,9 @@ function ZapAddonsCard() {
 }
 
 const SETTINGS_TABS = [
-  { value: 'ai', label: 'AI provider' },
+  { value: 'ai', label: 'AI' },
+  { value: 'scanning', label: 'Scanning' },
+  { value: 'email', label: 'Email' },
   { value: 'zap', label: 'ZAP add-ons' },
 ] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number]['value'];
@@ -452,7 +456,22 @@ function Settings() {
       <PageHeader title="Settings" description="Platform settings. Changes are recorded in the audit log." />
       <Tabs label="Settings sections" value={tab} onChange={setTab} tabs={SETTINGS_TABS.map((t) => ({ value: t.value, label: t.label }))} />
       <div role="tabpanel" aria-label={SETTINGS_TABS.find((t) => t.value === tab)?.label}>
-        {tab === 'ai' && <AiSettingsCard />}
+        {tab === 'ai' && (
+          <>
+            <AiSettingsCard />
+            <RuntimeSettingsCard title="AI limits" description="How much the AI may be used, and where Ollama runs." fields={AI_LIMIT_FIELDS} />
+          </>
+        )}
+        {tab === 'scanning' && (
+          <>
+            <Alert kind="info">
+              The allowlist of hosts, the active scan switch, secrets and service addresses stay in .env on purpose, so an admin
+              account alone can never widen what Bai-Tanaw may attack.
+            </Alert>
+            <RuntimeSettingsCard title="Scan limits" description="Defaults and limits for every scan. Saved values replace the .env ones." fields={SCANNING_FIELDS} />
+          </>
+        )}
+        {tab === 'email' && <EmailSettingsCard />}
         {tab === 'zap' && <ZapAddonsCard />}
       </div>
     </>

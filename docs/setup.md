@@ -260,6 +260,18 @@ To scan Bayaw Jobs running on your own computer, see [demo.md](demo.md) (it expl
 
 ## 8. Reference: every setting in `.env`
 
+Some of these can also be changed while the app runs, by an admin in **Settings**. A value saved there wins; `.env` is
+the default, and each Settings field shows it. These are:
+
+- **Settings → Scanning:** `NMAP_DEFAULT_PORTS`, `TOOL_TIMEOUT_MS` (in minutes there), `ZAP_SPIDER_MAX_MINUTES`,
+  `WORKER_CONCURRENCY` (applies within 30 s) and `MAX_IMPORT_SIZE_MB`.
+- **Settings → AI:** `AI_DAILY_LIMIT`, `AI_MAX_INPUT_CHARS` and `OLLAMA_URL`.
+- **Settings → Email:** all the `SMTP_*` values and `NOTIFY_EMAIL_TO`. Once saved there, they replace the `.env` ones
+  completely until **Reset to .env**. The password is encrypted with `SETTINGS_ENCRYPTION_KEY`. **Send test** checks them.
+
+Everything else stays in `.env` on purpose: secrets, service addresses, and above all `ASSESSMENT_ALLOWED_HOSTS` and
+`ZAP_ACTIVE_SCAN_ENABLED`, so an admin account alone can never widen what Bai-Tanaw may scan or attack.
+
 You normally don't need to change anything here: `npm run env:init` fills in the secrets. **Secret** values must never
 appear in git, logs, screenshots or chat. Empty values count as "not set".
 
