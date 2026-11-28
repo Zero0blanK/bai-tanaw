@@ -135,10 +135,10 @@ website run directly on your computer, and reload when you save a file.
 npm install
 ```
 
-**Step 2. Start the database, queue and ZAP scanner in Docker**
+**Step 2. Start the database, queue, ZAP scanner and mail catcher in Docker, and build the Nmap image**
 
 ```bash
-docker compose up -d postgres redis zap mailpit
+npm run infra:up
 ```
 
 **Step 3. Create the database tables**
@@ -190,7 +190,7 @@ Sign in with the email and password from `.env` (see Path A, step 4).
 
 > **Nmap in Path B:** the worker on your computer needs Nmap to run Nmap scans; without it the scan fails with
 > `spawn nmap ENOENT`. Either install Nmap (<https://nmap.org/download>), or run it in Docker instead: build the image
-> once with `npm run nmap:build`, set `NMAP_DOCKER_IMAGE=tanaw-nmap:local` in `.env`, and restart `npm run dev`.
+> once with `npm run nmap:build` (`npm run infra:up` does this too), set `NMAP_DOCKER_IMAGE=tanaw-nmap:local` in `.env`, and restart `npm run dev`.
 > In Docker mode, a target running on your own computer must use `host.docker.internal` as its host. The Docker worker
 > in Path A already has Nmap.
 
