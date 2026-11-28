@@ -34,3 +34,7 @@ Thumbs.db
 # Local agent instructions (kept out of the repository)
 AGENT.md
 CLAUDE.md
+
+# Playwright
+playwright-report/
+test-results/

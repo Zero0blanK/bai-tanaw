@@ -20,8 +20,9 @@
     "demo:seed": "docker compose run --rm api node dist/scripts/seed.js",
     "demo:logs": "docker compose --profile app logs -f api worker",
     "demo:down": "docker compose --profile app down",
+    "e2e": "playwright test",
     "dev": "concurrently --kill-others --names api,worker,web --prefix-colors blue,magenta,green npm:dev:api npm:dev:worker npm:dev:web",
-    "dev:api":"npm run dev --workspace @tanaw/api",
+    "dev:api": "npm run dev --workspace @tanaw/api",
     "dev:worker": "npm run dev --workspace @tanaw/worker",
     "dev:web": "npm run dev --workspace @tanaw/web",
     "type-check": "npm run type-check --workspaces --if-present",
@@ -35,6 +36,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^22.18.0",
     "concurrently": "^9.2.5",
     "eslint": "^9.39.1",

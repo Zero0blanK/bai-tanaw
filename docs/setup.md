@@ -305,6 +305,36 @@ $env:ACCEPTANCE_TARGET_URL='http://host.docker.internal:4000'; npm run acceptanc
 
 It creates two "Acceptance …" targets each run; see [acceptance.md](acceptance.md).
 
+**Browser tests (Playwright).** These click through the website like a person: sign-in, registering a target,
+and the allowlist check. They use [VulnBank](http://vulnbank.org), an intentionally vulnerable test app, as the
+target.
+
+1. Install the browser once:
+
+   ```bash
+   npx playwright install chromium
+   ```
+
+2. Add `vulnbank.org` to `ASSESSMENT_ALLOWED_HOSTS` in your `.env`, then restart the apps (Ctrl+C, `npm run dev`).
+   It is not in `.env.example` on purpose: add it only on your own computer.
+3. Run the tests (Path B; the database, Redis and ZAP must be running):
+
+   ```bash
+   npm run e2e
+   ```
+
+   If the apps are not running yet, Playwright starts `npm run dev` for you. Results are in `playwright-report/`
+   (`npx playwright show-report`).
+
+The test that runs a **real full assessment** against VulnBank is skipped unless you ask for it, because it scans a
+public website and takes up to 30 minutes:
+
+```powershell
+$env:E2E_RUN_SCAN='1'; npm run e2e
+```
+
+Each run registers new "VulnBank e2e …" targets. Targets can't be deleted, so they stay as a record.
+
 **Changing the database schema** (`apps/api/prisma/schema.prisma`): run
 `npm run db:migrate -w @tanaw/api -- --name <what-changed>`, then `npm run docs:schema -w @tanaw/api` to update
 [schema.md](schema.md). A test fails if you forget.
