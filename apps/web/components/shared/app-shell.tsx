@@ -94,7 +94,7 @@ function writeCollapsed(value: boolean) {
 /** Shown on the Targets link while any target has a queued or running scan. */
 function ScanningMark({ count, collapsed }: { count: number; collapsed: boolean }) {
   const label = `${count} target${count === 1 ? '' : 's'} scanning`;
-  if (collapsed) return <Loader2 className="absolute top-1 right-1 h-3 w-3 animate-spin text-blue-700" aria-label={label} />;
+  if (collapsed) return <Loader2 className="absolute top-0.5 right-0.5 h-3 w-3 animate-spin text-blue-700" aria-label={label} />;
   return (
     <span className="flex items-center gap-1 text-xs font-bold tabular-nums text-blue-700" aria-label={label} title={label}>
       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -120,7 +120,8 @@ function Sidebar({ collapsed, onNavigate, isActive, groups, counts, scanning }: 
                   aria-label={collapsed ? label : undefined}
                   className={cn(
                     'relative flex items-center gap-3 py-2 text-sm transition-colors duration-[var(--duration-fast)]',
-                    collapsed ? 'justify-center px-0' : 'px-3',
+                    // Collapsed: a fixed box, so the active bar and the corner marks sit around the icon, not on it.
+                    collapsed ? 'h-10 w-10 justify-center px-0 py-0' : 'px-3',
                     active ? 'bg-ink-100 font-bold text-black' : 'font-medium text-ink-600 hover:bg-ink-50 hover:text-black',
                   )}
                 >
@@ -132,7 +133,7 @@ function Sidebar({ collapsed, onNavigate, isActive, groups, counts, scanning }: 
                       {counts[href]}
                     </span>
                   ) : null}
-                  {collapsed && counts[href] ? <span className="absolute top-1 right-2 h-2 w-2 bg-amber-500" aria-hidden /> : null}
+                  {collapsed && counts[href] ? <span className="absolute top-1 right-1 h-2 w-2 bg-amber-500" aria-hidden /> : null}
                   {href === '/targets' && scanning > 0 ? <ScanningMark count={scanning} collapsed={collapsed} /> : null}
                 </Link>
               );
