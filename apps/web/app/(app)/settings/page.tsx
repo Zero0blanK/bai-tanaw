@@ -2,7 +2,8 @@
 
 import { AI_DEFAULT_MODELS, AI_PROVIDERS, AiSettingsBody, aiProviderNeedsAccount, aiProviderNeedsKey, type AiProvider } from '@tanaw/shared';
 import { Download, ExternalLink, KeyRound, Lock, PlugZap, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/shared/auth-provider';
 import { PageHeader } from '@/components/shared/page';
 import { Badge } from '@/components/ui/badge';
@@ -12,6 +13,7 @@ import { Alert, Spinner } from '@/components/ui/feedback';
 import { useConfirm } from '@/components/ui/confirm';
 import { Field, Input, SearchInput, Select } from '@/components/ui/form';
 import { Table, Td, Th } from '@/components/ui/table';
+import { Tabs } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
 import { useApi } from '@/hooks/useApi';
 import { api, errorMessage } from '@/lib/api';
@@ -320,7 +322,7 @@ function ZapAddonsCard() {
   }
 
   return (
-    <Card className="mt-8">
+    <Card>
       <CardHeader
         title="ZAP add-ons"
         description="Extra scan rules and tools from the ZAP marketplace. Alpha and beta add-ons find more, with more false positives."
@@ -420,14 +422,39 @@ function ZapAddonsCard() {
   );
 }
 
+const SETTINGS_TABS = [
+  { value: 'ai', label: 'AI provider' },
+  { value: 'zap', label: 'ZAP add-ons' },
+] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number]['value'];
+
 export default function SettingsPage() {
+  return (
+    <Suspense fallback={<Spinner />}>
+      <Settings />
+    </Suspense>
+  );
+}
+
+function Settings() {
   const { can } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  // The open tab lives in the URL (?tab=), so reloads and shared links land on it. Unknown → the first tab.
+  const requested = params.get('tab');
+  const tab: SettingsTab = SETTINGS_TABS.some((t) => t.value === requested) ? (requested as SettingsTab) : 'ai';
+  const setTab = (next: string) => router.replace(next === 'ai' ? pathname : `${pathname}?tab=${encodeURIComponent(next)}`, { scroll: false });
+
   if (!can('ADMIN')) return <Alert kind="error">Only admins can change settings.</Alert>;
   return (
     <>
       <PageHeader title="Settings" description="Platform settings. Changes are recorded in the audit log." />
-      <AiSettingsCard />
-      <ZapAddonsCard />
+      <Tabs label="Settings sections" value={tab} onChange={setTab} tabs={SETTINGS_TABS.map((t) => ({ value: t.value, label: t.label }))} />
+      <div role="tabpanel" aria-label={SETTINGS_TABS.find((t) => t.value === tab)?.label}>
+        {tab === 'ai' && <AiSettingsCard />}
+        {tab === 'zap' && <ZapAddonsCard />}
+      </div>
     </>
   );
 }
