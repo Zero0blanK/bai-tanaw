@@ -75,7 +75,14 @@ describe.skipIf(!hasTestDb)('targets and scope', () => {
 
       const list = await as(request(app).get('/api/targets'), viewerToken);
       expect(list.status).toBe(200);
-      expect(list.body.data[0]).toMatchObject({ id: target.id, _count: { scope_rules: 0 } });
+      expect(list.body.data[0]).toMatchObject({ id: target.id, _count: { scope_rules: 0 }, active_scans: 0 });
+
+      // Queued and running scans count as active; finished ones don't.
+      for (const status of ['QUEUED', 'RUNNING', 'DONE'] as const) {
+        await prisma.scan.create({ data: { target_id: target.id, tool: 'DNS', source: 'WORKER', status } });
+      }
+      expect((await as(request(app).get('/api/targets'), viewerToken)).body.data[0].active_scans).toBe(2);
+      expect((await as(request(app).get('/api/dashboard'), viewerToken)).body.data.totals.scanning_targets).toBe(1);
       expect((await as(request(app).get(`/api/targets/${target.id}`), viewerToken)).status).toBe(200);
 
       expect((await as(request(app).post('/api/targets'), viewerToken).send({ name: 'V', base_url: BASE })).status).toBe(403);

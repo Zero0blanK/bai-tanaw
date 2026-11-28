@@ -1,10 +1,10 @@
 'use client';
 
 import { CreateTargetBody } from '@tanaw/shared';
-import { ArrowDown, ArrowUp, ChevronsUpDown, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronsUpDown, Loader2, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/shared/auth-provider';
 import { PageHeader } from '@/components/shared/page';
 import { Button } from '@/components/ui/button';
@@ -115,6 +115,16 @@ function RegisterTargetDialog({ open, onClose, onCreated }: { open: boolean; onC
   );
 }
 
+function ScanningBadge({ count, className }: { count: number | undefined; className?: string }) {
+  if (!count) return null;
+  return (
+    <span className={cn('inline-flex items-center gap-1 border border-blue-700 px-1.5 py-0.5 align-middle text-xs font-bold text-blue-700', className)}>
+      <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+      Scanning{count > 1 ? ` (${count})` : ''}
+    </span>
+  );
+}
+
 type SortKey = 'name' | 'scans' | 'findings' | 'created_at';
 
 function SortHeader({ label, k, sort, onSort, className }: { label: string; k: SortKey; sort: { key: SortKey; dir: 'asc' | 'desc' }; onSort: (k: SortKey) => void; className?: string }) {
@@ -135,6 +145,13 @@ export default function TargetsPage() {
   const router = useRouter();
   const toast = useToast();
   const { data, error, loading, reload } = useApi<Target[]>('/targets');
+  // While anything scans, refresh every 5 s so the Scanning badges clear by themselves.
+  const anyScanning = Boolean(data?.some((t) => (t.active_scans ?? 0) > 0));
+  useEffect(() => {
+    if (!anyScanning) return;
+    const timer = setInterval(() => void reload(), 5000);
+    return () => clearInterval(timer);
+  }, [anyScanning, reload]);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'created_at', dir: 'desc' });
@@ -190,7 +207,10 @@ export default function TargetsPage() {
               {rows.map((t) => (
                 <li key={t.id}>
                   <Link href={`/targets/${t.id}`} className="block px-5 py-4 hover:bg-ink-50/70">
-                    <p className="font-semibold text-ink-900">{t.name}</p>
+                    <p className="flex items-center gap-2 font-semibold text-ink-900">
+                      {t.name}
+                      <ScanningBadge count={t.active_scans} />
+                    </p>
                     <p className="mt-0.5 truncate text-xs text-ink-500">{t.base_url}</p>
                     <p className="mt-2 text-xs text-ink-600">
                       {t._count?.scans ?? 0} scans, {t._count?.findings ?? 0} findings, {t._count?.scope_rules ?? 0} scope rules
@@ -217,6 +237,7 @@ export default function TargetsPage() {
                         <Link href={`/targets/${t.id}`} className="font-semibold text-ink-900 hover:text-brand-700">
                           {t.name}
                         </Link>
+                        <ScanningBadge count={t.active_scans} className="ml-2" />
                         <span className="mt-0.5 block text-xs text-ink-500">{t.base_url}</span>
                       </Td>
                       <Td className="text-right tabular-nums">{t._count?.scope_rules ?? 0}</Td>

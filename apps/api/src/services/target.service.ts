@@ -1,4 +1,5 @@
 import { normalizeHost, parseHttpUrl, type AddScopeRuleInput, type CreateTargetInput, type ScopeCheckInput, type UpdateTargetInput } from '@tanaw/shared';
+import { scanRepository } from '../repositories/scan.repository.js';
 import { scopeRuleRepository, targetRepository } from '../repositories/target.repository.js';
 import { BadRequestError, NotFoundError } from '../utils/errors.js';
 import { auditService, type Actor } from './audit.service.js';
@@ -39,8 +40,9 @@ export const targetService = {
     return target;
   },
 
-  list() {
-    return targetRepository.list();
+  async list() {
+    const [targets, active] = await Promise.all([targetRepository.list(), scanRepository.activeCountsByTarget()]);
+    return targets.map((t) => ({ ...t, active_scans: active.get(t.id) ?? 0 }));
   },
 
   async get(id: string) {

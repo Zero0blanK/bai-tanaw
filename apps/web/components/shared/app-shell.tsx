@@ -7,6 +7,7 @@ import {
   FileClock,
   FileText,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu as MenuIcon,
   PanelLeftClose,
@@ -90,7 +91,19 @@ function writeCollapsed(value: boolean) {
   }
 }
 
-function Sidebar({ collapsed, onNavigate, isActive, groups, counts }: { collapsed: boolean; onNavigate?: () => void; isActive: (href: string) => boolean; groups: typeof NAV; counts: Record<string, number | null> }) {
+/** Shown on the Targets link while any target has a queued or running scan. */
+function ScanningMark({ count, collapsed }: { count: number; collapsed: boolean }) {
+  const label = `${count} target${count === 1 ? '' : 's'} scanning`;
+  if (collapsed) return <Loader2 className="absolute top-1 right-1 h-3 w-3 animate-spin text-blue-700" aria-label={label} />;
+  return (
+    <span className="flex items-center gap-1 text-xs font-bold tabular-nums text-blue-700" aria-label={label} title={label}>
+      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+      {count}
+    </span>
+  );
+}
+
+function Sidebar({ collapsed, onNavigate, isActive, groups, counts, scanning }: { collapsed: boolean; onNavigate?: () => void; isActive: (href: string) => boolean; groups: typeof NAV; counts: Record<string, number | null>; scanning: number }) {
   return (
     <nav aria-label="Main" className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
       {groups.map((group) => (
@@ -120,6 +133,7 @@ function Sidebar({ collapsed, onNavigate, isActive, groups, counts }: { collapse
                     </span>
                   ) : null}
                   {collapsed && counts[href] ? <span className="absolute top-1 right-2 h-2 w-2 bg-amber-500" aria-hidden /> : null}
+                  {href === '/targets' && scanning > 0 ? <ScanningMark count={scanning} collapsed={collapsed} /> : null}
                 </Link>
               );
               return (
@@ -148,6 +162,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
   const [pending, setPending] = useState<number | null>(null);
+  const [scanning, setScanning] = useState(0);
 
   useEffect(() => setCollapsed(readCollapsed()), []);
   // Close the mobile drawer on navigation, and on Escape.
@@ -169,6 +184,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         if (lastPending.current !== null && lastPending.current !== next) window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
         lastPending.current = next;
         setPending(next);
+        setScanning(r.data.totals.scanning_targets ?? 0);
       })
       .catch(() => setPending(null));
   }, []);
@@ -235,7 +251,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         >
           {brand(collapsed)}
-          <Sidebar collapsed={collapsed} isActive={isActive} groups={groups} counts={counts} />
+          <Sidebar collapsed={collapsed} isActive={isActive} groups={groups} counts={counts} scanning={scanning} />
         </aside>
 
         {/* Mobile and tablet drawer */}
@@ -249,7 +265,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <X className="h-5 w-5" aria-hidden />
                 </button>
               </div>
-              <Sidebar collapsed={false} isActive={isActive} groups={groups} counts={counts} onNavigate={() => setDrawer(false)} />
+              <Sidebar collapsed={false} isActive={isActive} groups={groups} counts={counts} scanning={scanning} onNavigate={() => setDrawer(false)} />
             </aside>
           </div>
         )}

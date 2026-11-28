@@ -24,7 +24,7 @@ export const METHODOLOGY = {
 export const insightsService = {
   async dashboard(targetId?: string) {
     if (targetId && !(await targetRepository.findById(targetId))) throw new NotFoundError('Target not found');
-    const g = await findingRepository.groupCounts(targetId);
+    const [g, active] = await Promise.all([findingRepository.groupCounts(targetId), scanRepository.activeCountsByTarget()]);
     const byStatus = toCounts(g.byStatus as Grouped, 'status');
     return {
       target_id: targetId ?? null,
@@ -33,6 +33,8 @@ export const insightsService = {
         open_confirmed: byStatus.CONFIRMED ?? 0,
         pending_review: byStatus.PENDING ?? 0,
         fixed: byStatus.FIXED ?? 0,
+        /** Targets with a queued or running scan (just this one when filtered). */
+        scanning_targets: targetId ? Number(active.has(targetId)) : active.size,
       },
       findings: {
         by_status: byStatus,

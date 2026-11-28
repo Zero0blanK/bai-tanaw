@@ -277,7 +277,7 @@ describe.skipIf(!hasTestDb)('findings, verification, evidence, dashboard and rep
       await seedMix();
       const res = await as(request(app).get(`/api/dashboard?target_id=${targetId}`));
       expect(res.status).toBe(200);
-      expect(res.body.data.totals).toEqual({ findings: 3, open_confirmed: 1, pending_review: 1, fixed: 0 });
+      expect(res.body.data.totals).toEqual({ findings: 3, open_confirmed: 1, pending_review: 1, fixed: 0, scanning_targets: 0 });
       expect(res.body.data.findings.confirmed_by_severity).toEqual({ HIGH: 1 });
       expect(res.body.data.findings.pending_by_ai_severity).toEqual({ MEDIUM: 1 });
       expect(res.body.data.findings.by_source).toEqual({ AI: 1, MANUAL: 2 });

@@ -54,6 +54,8 @@ export interface Target {
   creator?: UserRef | null;
   scope_rules?: ScopeRule[];
   _count?: { scope_rules?: number; scans: number; findings: number };
+  /** Queued or running scans (list view only). */
+  active_scans?: number;
 }
 
 export interface Scan {
@@ -181,7 +183,7 @@ export type Counts = Record<string, number>;
 
 export interface Dashboard {
   target_id: string | null;
-  totals: { findings: number; open_confirmed: number; pending_review: number; fixed: number };
+  totals: { findings: number; open_confirmed: number; pending_review: number; fixed: number; scanning_targets?: number };
   findings: {
     by_status: Counts;
     by_category: Counts;

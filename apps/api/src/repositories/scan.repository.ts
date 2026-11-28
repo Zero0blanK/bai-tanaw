@@ -5,6 +5,12 @@ import { prisma, type Tx } from '../config/prisma.js';
 const starterSelect = { select: { id: true, name: true, email: true } } as const;
 
 export const scanRepository = {
+  /** Queued or running scans per target, for the "Scanning" indicators. */
+  async activeCountsByTarget(): Promise<Map<string, number>> {
+    const rows = await prisma.scan.groupBy({ by: ['target_id'], where: { status: { in: ['QUEUED', 'RUNNING'] } }, _count: { _all: true } });
+    return new Map(rows.map((r) => [r.target_id, r._count._all]));
+  },
+
   create(
     data: {
       target_id: string;
