@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/feedback';
 import { useApi } from '@/hooks/useApi';
-import { api, errorMessage } from '@/lib/api';
+import { api, errorMessage, streamEvents } from '@/lib/api';
 import { cn, formatDateTime } from '@/lib/utils';
 import { readToolOptions, ToolOptionFields } from './tool-options';
 
@@ -196,6 +196,7 @@ function Track({ steps }: { steps: Step[] }) {
 }
 
 interface LogLine {
+  n: number;
   t: string;
   level: 'info' | 'warn' | 'error';
   msg: string;
@@ -208,8 +209,56 @@ const timeOf = (iso: string) => {
   return Number.isNaN(d.getTime()) ? '--:--:--' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 };
 
+const MAX_LOG_LINES = 2000;
+
+const isLogLine = (v: unknown): v is LogLine => {
+  const l = v as Partial<LogLine> | null;
+  return Boolean(l) && typeof l?.msg === 'string' && typeof l.t === 'string' && typeof l.tool === 'string' && typeof l.scan_id === 'string';
+};
+
+/**
+ * The latest run's log, live: the server streams each line about a second after the worker writes it. Reconnects on
+ * its own (1 s, then doubling up to 30 s) when the stream ends or drops. A new run starts the list over.
+ */
+function useLiveLog(targetId: string): { lines: LogLine[]; connected: boolean } {
+  const [lines, setLines] = useState<LogLine[]>([]);
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let stopped = false;
+    void (async () => {
+      let backoff = 1000;
+      while (!stopped) {
+        try {
+          setConnected(true);
+          await streamEvents(
+            `/targets/${targetId}/assessment/logs/stream`,
+            (event, data) => {
+              if (event === 'batch') setLines([]);
+              else if (event === 'line' && isLogLine(data)) setLines((prev) => [...prev, data].slice(-MAX_LOG_LINES));
+              backoff = 1000;
+            },
+            controller.signal,
+          );
+        } catch {
+          // Dropped or refused: wait and try again, unless the panel is gone.
+        }
+        setConnected(false);
+        if (stopped) return;
+        await new Promise((r) => setTimeout(r, backoff));
+        backoff = Math.min(backoff * 2, 30_000);
+      }
+    })();
+    return () => {
+      stopped = true;
+      controller.abort();
+    };
+  }, [targetId]);
+  return { lines, connected };
+}
+
 /** Progress lines the worker writes while the run goes on. Follows the newest line unless the reader scrolled up. */
-function LiveLog({ lines, busy }: { lines: LogLine[]; busy: boolean }) {
+function LiveLog({ lines, busy, connected }: { lines: LogLine[]; busy: boolean; connected: boolean }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -220,8 +269,10 @@ function LiveLog({ lines, busy }: { lines: LogLine[]; busy: boolean }) {
     <details className="mt-5 border-t border-ink-200 pt-3" open={busy || undefined}>
       <summary className="flex cursor-pointer items-center gap-2 text-sm font-bold text-black">
         Live log
-        {busy && <span className="h-2 w-2 animate-pulse bg-blue-700" aria-label="updating" />}
-        <span className="font-normal text-ink-500">({lines.length} lines)</span>
+        {busy && <span className="h-2 w-2 animate-pulse bg-blue-700" aria-hidden />}
+        <span className="font-normal text-ink-500">
+          ({lines.length} lines, {connected ? 'live' : 'reconnecting…'})
+        </span>
       </summary>
       <div
         ref={boxRef}
@@ -235,7 +286,7 @@ function LiveLog({ lines, busy }: { lines: LogLine[]; busy: boolean }) {
       >
         {lines.length === 0 && <p className="text-ink-500">No log lines yet.</p>}
         {lines.map((l, i) => (
-          <p key={`${l.scan_id}-${l.t}-${i}`} className={cn(l.level === 'error' ? 'text-red-700' : l.level === 'warn' ? 'text-amber-700' : 'text-ink-800')}>
+          <p key={`${l.scan_id}-${l.n}-${i}`} className={cn(l.level === 'error' ? 'text-red-700' : l.level === 'warn' ? 'text-amber-700' : 'text-ink-800')}>
             <span className="text-ink-400">{timeOf(l.t)}</span> <span className="font-bold">[{l.tool.replace('_', ' ')}]</span> {l.msg}
           </p>
         ))}
@@ -246,7 +297,7 @@ function LiveLog({ lines, busy }: { lines: LogLine[]; busy: boolean }) {
 
 export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChange }: { targetId: string; baseUrl: string; scopeRules: number; canRun: boolean; onChange: () => void }) {
   const assessment = useApi<Assessment>(`/targets/${targetId}/assessment`);
-  const log = useApi<{ batch_id: string | null; lines: LogLine[] }>(`/targets/${targetId}/assessment/logs`);
+  const log = useLiveLog(targetId);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const optionsRef = useRef<HTMLFormElement>(null);
@@ -258,20 +309,14 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
 
   // Poll while anything in the run is still moving; refresh the rest of the page each time.
   const { reload } = assessment;
-  const reloadLog = log.reload;
   useEffect(() => {
-    if (!busy) {
-      // One last read once the run settles, so the final lines show.
-      void reloadLog();
-      return;
-    }
+    if (!busy) return;
     const timer = setInterval(() => {
       void reload();
-      void reloadLog();
       onChange();
     }, 2000);
     return () => clearInterval(timer);
-  }, [busy, reload, reloadLog, onChange]);
+  }, [busy, reload, onChange]);
 
   async function run() {
     setError(null);
@@ -330,7 +375,7 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
             </form>
           </details>
         )}
-        {a?.batch_id && <LiveLog lines={log.data?.lines ?? []} busy={busy} />}
+        {a?.batch_id && <LiveLog lines={log.lines} busy={busy} connected={log.connected} />}
         {(error || notice) && (
           <div className="mt-5 space-y-2">
             {error && <Alert kind="error">{error}</Alert>}

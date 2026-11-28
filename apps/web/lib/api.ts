@@ -90,6 +90,56 @@ async function sendWithRefresh(path: string, options: RequestOptions): Promise<R
   return res;
 }
 
+const MAX_STREAM_BUFFER = 1_000_000;
+
+/**
+ * Reads a server-sent events stream with the session's token (EventSource can't send one) and calls onEvent for each
+ * event whose data is JSON. Refreshes the session once on 401. Resolves when the server ends the stream; rejects on
+ * an error answer or a network failure, and when `signal` aborts.
+ */
+export async function streamEvents(path: string, onEvent: (event: string, data: unknown) => void, signal: AbortSignal): Promise<void> {
+  const open = () =>
+    fetch(buildUrl(path), { headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {}, credentials: 'include', signal });
+  let res = await open();
+  if (res.status === 401) {
+    const session = await refreshSession();
+    if (!session) {
+      onSessionLost?.();
+      return;
+    }
+    res = await open();
+  }
+  if (!res.ok || !res.body) throw await toError(res);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let event = 'message';
+      const data: string[] = [];
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+      }
+      if (data.length === 0) continue;
+      try {
+        onEvent(event, JSON.parse(data.join('\n')));
+      } catch {
+        // A malformed event is skipped; the next ones still arrive.
+      }
+    }
+    // A server that never sends a blank line must not grow this forever.
+    if (buffer.length > MAX_STREAM_BUFFER) buffer = '';
+  }
+}
+
 async function toError(res: Response): Promise<ApiError> {
   try {
     const body = (await res.json()) as ApiResponse<null>;
