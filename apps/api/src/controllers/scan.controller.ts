@@ -1,4 +1,4 @@
-import { ScanResultsQuery, RunAllScansBody, StartScanBody } from '@tanaw/shared';
+import { ScanOptionsBody, ScanResultsQuery, RunAllScansBody, StartScanBody } from '@tanaw/shared';
 import type { Request, Response } from 'express';
 import { jobService } from '../services/job.service.js';
 import { readScanLog } from '../queues/scanLog.js';
@@ -37,6 +37,16 @@ export const scanController = {
   async latestAssessment(req: Request, res: Response) {
     const { id } = IdParams.parse(req.params);
     ok(res, await scanService.latestAssessment(id));
+  },
+
+  async getScanOptions(req: Request, res: Response) {
+    const { id } = IdParams.parse(req.params);
+    ok(res, await scanService.getScanOptions(id));
+  },
+
+  async saveScanOptions(req: Request, res: Response) {
+    const { id } = IdParams.parse(req.params);
+    ok(res, await scanService.saveScanOptions(id, ScanOptionsBody.parse(req.body), currentActor(req)), 'Scan options saved');
   },
 
   async abortAssessment(req: Request, res: Response) {

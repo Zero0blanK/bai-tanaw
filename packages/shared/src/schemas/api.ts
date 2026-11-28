@@ -260,6 +260,10 @@ export const StartScanBody = z.object({
   zap: ZapOptions.optional(),
 });
 
+/** A target's saved Nmap and ZAP options; a full assessment uses them unless the request gives its own. */
+export const ScanOptionsBody = z.object({ nmap: NmapOptions.optional(), zap: ZapOptions.optional() }).strict();
+export type ScanOptionsInput = z.infer<typeof ScanOptionsBody>;
+
 /** Runs every tool against the target in one go. Optional overrides: start URL (HTTP check, ZAP), Nmap ports and options, ZAP options. */
 export const RunAllScansBody = z.object({
   url: httpUrl('url').optional(),

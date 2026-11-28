@@ -1,4 +1,4 @@
-import { RunAllScansBody, ScanResultsQuery, StartScanBody } from '@tanaw/shared';
+import { RunAllScansBody, ScanOptionsBody, ScanResultsQuery, StartScanBody } from '@tanaw/shared';
 import { Router } from 'express';
 import { scanController } from '../controllers/scan.controller.js';
 import { authenticate, requireRole, ROLE_GROUPS } from '../middlewares/auth.js';
@@ -14,6 +14,8 @@ export function createTargetScanRouter(): Router {
   router.post('/:id/scans/all', assessor, validate({ params: IdParams, body: RunAllScansBody }), scanController.startAll);
   router.post('/:id/scans', assessor, validate({ params: IdParams, body: StartScanBody }), scanController.start);
   router.get('/:id/assessment', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.latestAssessment);
+  router.get('/:id/scan-options', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.getScanOptions);
+  router.put('/:id/scan-options', assessor, validate({ params: IdParams, body: ScanOptionsBody }), scanController.saveScanOptions);
   router.post('/:id/assessment/abort', assessor, validate({ params: IdParams }), scanController.abortAssessment);
   router.get('/:id/assessment/logs', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.assessmentLog);
   router.get('/:id/assessment/logs/stream', requireRole(...ROLE_GROUPS.anyone), validate({ params: IdParams }), scanController.streamAssessmentLog);

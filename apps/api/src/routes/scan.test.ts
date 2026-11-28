@@ -156,6 +156,33 @@ describe.skipIf(!hasTestDb)('scans, jobs and imports', () => {
     });
   });
 
+  describe('saved scan options', () => {
+    it('saves options, uses them for the next run, and refuses changes while scanning', async () => {
+      const id = await target();
+      expect((await as(request(app).get(`/api/targets/${id}/scan-options`))).body.data).toEqual({ updated_at: null });
+
+      const saved = await as(request(app).put(`/api/targets/${id}/scan-options`)).send({ nmap: { timing: 'T2' }, zap: { max_depth: 3 } });
+      expect(saved.status).toBe(200);
+      expect(saved.body.data).toMatchObject({ nmap: { timing: 'T2' }, zap: { max_depth: 3 } });
+
+      const run = await as(request(app).post(`/api/targets/${id}/scans/all`)).send({});
+      const runs = run.body.data.runs as Array<{ scan: { tool: string; params: Record<string, unknown> } }>;
+      expect(runs.find((r) => r.scan.tool === 'NMAP')?.scan.params.nmap).toEqual({ timing: 'T2' });
+      expect(runs.find((r) => r.scan.tool === 'ZAP')?.scan.params.zap).toEqual({ max_depth: 3 });
+
+      // The run is queued now: options are locked until it ends.
+      expect((await as(request(app).put(`/api/targets/${id}/scan-options`)).send({ nmap: { timing: 'T4' } })).status).toBe(409);
+    });
+
+    it('refuses options the server would refuse, and viewers', async () => {
+      const id = await target();
+      expect((await as(request(app).put(`/api/targets/${id}/scan-options`)).send({ zap: { active_scan: true } })).status).toBe(400);
+      expect((await as(request(app).put(`/api/targets/${id}/scan-options`)).send({ nmap: { flags: '-oN /tmp/x' } })).status).toBe(400);
+      const viewer = (await login(app, (await createUser('VIEWER')).email)).token;
+      expect((await as(request(app).put(`/api/targets/${id}/scan-options`), viewer).send({})).status).toBe(403);
+    });
+  });
+
   describe('POST /targets/:id/assessment/abort', () => {
     it('aborts every unfinished scan and job of the latest run, once', async () => {
       const id = await target();

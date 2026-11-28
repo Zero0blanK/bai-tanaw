@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ScanResultType } from '@prisma/client';
+import type { Prisma, ScanResultType } from '@prisma/client';
 import {
   checkScope,
   expandPortSpec,
@@ -16,6 +16,8 @@ import {
   type RunnableTool,
   type ScanParams,
   type StartScanInput,
+  type ScanOptionsInput,
+  ScanOptionsBody,
   SCAN_LOG_MAX_LINES,
 } from '@tanaw/shared';
 import { parseNmapXml, parseZapJson, storageKeys, type RuntimeSettings } from '@tanaw/shared/node';
@@ -32,12 +34,16 @@ import { aiService } from './ai.service.js';
 import { auditService, type Actor } from './audit.service.js';
 import { removeQueuedJob } from '../queues/assessment.queue.js';
 import { appendScanLog, readScanLog, requestScanAbort } from '../queues/scanLog.js';
+import { settingRepository } from '../repositories/setting.repository.js';
 import { userRepository } from '../repositories/user.repository.js';
 import { jobService } from './job.service.js';
 import { SCOPE_MESSAGES, scopeService } from './scope.service.js';
 import { TARGET_MESSAGES } from './target.service.js';
 
 export type ImportTool = 'NMAP' | 'ZAP';
+
+/** Saved per target in app_settings, so no schema change is needed. */
+const scanOptionsKey = (targetId: string) => `scan_options:${targetId}`;
 
 async function loadTarget(targetId: string) {
   const target = await targetRepository.findForScope(targetId);
@@ -134,8 +140,35 @@ export const scanService = {
    * like a single scan; a tool whose requests fall outside scope is skipped (and audited), the rest still run.
    * All scans share a `batch_id` in their params so the UI can show the run as one assessment.
    */
+  /** The options saved for a target's full assessments (empty when none were saved). */
+  async getScanOptions(targetId: string): Promise<ScanOptionsInput & { updated_at: Date | null }> {
+    await loadTarget(targetId);
+    const row = await settingRepository.find(scanOptionsKey(targetId));
+    const parsed = ScanOptionsBody.safeParse(row?.value ?? {});
+    // Saved options that no longer validate (e.g. after an upgrade) are dropped rather than breaking every run.
+    return { ...(parsed.success ? parsed.data : {}), updated_at: row?.updated_at ?? null };
+  },
+
+  /** Saves the options for the next full assessment. Refused while the target is being scanned. */
+  async saveScanOptions(targetId: string, input: ScanOptionsInput, actor: Actor) {
+    const target = await loadTarget(targetId);
+    if ((await scanRepository.activeCountsByTarget()).has(target.id)) {
+      throw new ConflictError('Scan options can\'t change while this target is being scanned. Wait for the run to finish, or abort it.');
+    }
+    // Same checks as a run, so a saved option the server would refuse is caught now, not at the next run.
+    buildParams('ZAP', { tool: 'ZAP', zap: input.zap }, target.base_url, await runtime());
+    await settingRepository.upsert(scanOptionsKey(target.id), { value: input as Prisma.InputJsonObject, secret: null, secret_hint: null, updated_by: actor.id ?? null });
+    await auditService.log('target_updated', actor, { target_id: target.id, metadata: { change: 'scan_options', options: input as Prisma.InputJsonObject } });
+    return this.getScanOptions(target.id);
+  },
+
   async startAll(targetId: string, input: RunAllScansInput, actor: Actor) {
     const target = await loadTarget(targetId);
+    // Without options in the request, the run uses the target's saved ones.
+    if (!input.nmap && !input.zap) {
+      const saved = await this.getScanOptions(target.id);
+      input = { ...input, ...(saved.nmap ? { nmap: saved.nmap } : {}), ...(saved.zap ? { zap: saved.zap } : {}) };
+    }
     await scopeService.assertWithinTestWindow(target, actor);
     const base = parseHttpUrl(target.base_url);
     if (!base) throw new BadRequestError('Target base URL is invalid');
