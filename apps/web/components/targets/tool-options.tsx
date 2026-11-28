@@ -1,6 +1,7 @@
 'use client';
 
 import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZapOptions, type NmapOptionsInput, type ScanOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
+import { useState } from 'react';
 import { Alert, Spinner } from '@/components/ui/feedback';
 import { Field, Input, Select } from '@/components/ui/form';
 import { useApi } from '@/hooks/useApi';
@@ -16,6 +17,9 @@ interface ScanAddon {
 /** Installed ZAP add-ons that bring scan rules. Unticked ones have their rules switched off for this scan only. */
 function ZapAddonChoice({ excluded = [] }: { excluded?: string[] | undefined }) {
   const addons = useApi<ScanAddon[]>('/zap/addons');
+  // Tracked only to warn when everything is unticked; the form still reads the checkboxes themselves.
+  const [off, setOff] = useState<Set<string>>(() => new Set(excluded));
+  const allOff = Boolean(addons.data && addons.data.length > 0 && addons.data.every((a) => off.has(a.id)));
   return (
     <fieldset className="sm:col-span-2">
       <legend className="text-sm font-bold text-black">ZAP add-ons in this scan</legend>
@@ -26,6 +30,11 @@ function ZapAddonChoice({ excluded = [] }: { excluded?: string[] | undefined }) 
       {addons.loading && !addons.data && <Spinner />}
       {addons.error && <Alert kind="error">{addons.error}</Alert>}
       {addons.data && addons.data.length === 0 && <p className="mt-2 text-sm text-ink-500">No installed add-on brings scan rules.</p>}
+      {allOff && (
+        <div className="mt-2">
+          <Alert kind="warning">Every add-on is unticked: ZAP will crawl the site but run almost no scan rules, so it will find very little.</Alert>
+        </div>
+      )}
       {addons.data && addons.data.length > 0 && (
         <ul className="mt-2 grid max-h-64 grid-cols-1 gap-x-4 gap-y-1.5 overflow-y-auto sm:grid-cols-2">
           {addons.data.map((a) => (
@@ -33,7 +42,21 @@ function ZapAddonChoice({ excluded = [] }: { excluded?: string[] | undefined }) 
               {/* Every listed id is sent once, so unticked ones can be told apart from ones that weren't shown. */}
               <input type="hidden" name="zap_addon_listed" value={a.id} />
               <label className="flex items-start gap-2 text-sm text-ink-700" title={a.description}>
-                <input type="checkbox" name="zap_addon" value={a.id} defaultChecked={!excluded.includes(a.id)} className="mt-1" />
+                <input
+                  type="checkbox"
+                  name="zap_addon"
+                  value={a.id}
+                  defaultChecked={!excluded.includes(a.id)}
+                  onChange={(e) =>
+                    setOff((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) next.delete(a.id);
+                      else next.add(a.id);
+                      return next;
+                    })
+                  }
+                  className="mt-1"
+                />
                 <span>
                   {a.name} <span className="text-xs text-ink-500">({a.rules} rule{a.rules === 1 ? '' : 's'}, {a.status})</span>
                 </span>

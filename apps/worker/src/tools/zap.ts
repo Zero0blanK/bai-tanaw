@@ -220,6 +220,11 @@ export function runZap(url: string, contextName: string, options: ZapOptions): P
     const switchedOff = { pscan: [] as string[], ascan: [] as string[] };
     currentSignal = options.signal;
     try {
+      // Start every run from "all rules on". A worker killed mid-run can't switch its exclusions back on, and
+      // those rules would otherwise stay off for every later scan. Only Bai-Tanaw manages rules in this daemon.
+      await zap.json('pscan', 'action', 'enableAllScanners');
+      // Active rules only matter when attacking; they are reset by the next active run.
+      if (options.activeScan) await zap.json('ascan', 'action', 'enableAllScanners');
       if (options.excludeAddons && options.excludeAddons.length > 0) {
         const excluded = new Set(options.excludeAddons);
         switchedOff.pscan = await rulesToSwitchOff(zap, 'pscan', excluded);

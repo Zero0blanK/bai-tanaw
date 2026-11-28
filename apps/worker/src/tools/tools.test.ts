@@ -292,10 +292,12 @@ describe('runZap excluded add-ons', () => {
         fetchImpl: fetch.impl,
       }),
     ).rejects.toThrow(/500/);
-    const actions = fetch.calls.filter((u) => /able(Scanners)/.test(u.pathname)).map((u) => [u.pathname.split('/')[4], u.searchParams.get('ids')]);
+    const actions = fetch.calls.filter((u) => /(en|dis)able\w*Scanners/.test(u.pathname)).map((u) => [u.pathname.split('/')[2], u.pathname.split('/')[4], u.searchParams.get('ids')]);
     expect(actions).toEqual([
-      ['disableScanners', '10020,10035'],
-      ['enableScanners', '10020,10035'],
+      // Every run starts from all rules on, so a crash that skipped a restore heals here.
+      ['pscan', 'enableAllScanners', null],
+      ['pscan', 'disableScanners', '10020,10035'],
+      ['pscan', 'enableScanners', '10020,10035'],
     ]);
   });
 });
