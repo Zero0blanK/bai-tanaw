@@ -1,11 +1,12 @@
 'use client';
 
-import type { JobStatus, ScanStatus } from '@tanaw/shared';
-import { Check, Loader2, Minus, OctagonX, Radar, ShieldCheck, Sparkles, TriangleAlert, UserCheck } from 'lucide-react';
+import type { JobStatus, ScanOptionsInput, ScanStatus } from '@tanaw/shared';
+import { Check, Loader2, Minus, OctagonX, Radar, Save, ShieldCheck, Sparkles, TriangleAlert, UserCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm';
+import { useToast } from '@/components/ui/toast';
 import { Alert } from '@/components/ui/feedback';
 import { useApi } from '@/hooks/useApi';
 import { api, errorMessage, streamEvents } from '@/lib/api';
@@ -304,6 +305,12 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
   const optionsRef = useRef<HTMLFormElement>(null);
   const [aborting, setAborting] = useState(false);
   const confirm = useConfirm();
+  const saved = useApi<ScanOptionsInput & { updated_at: string | null }>(`/targets/${targetId}/scan-options`);
+  // The form starts from the saved options; any edit makes it dirty until it is saved or discarded.
+  const [dirty, setDirty] = useState(false);
+  const [formVersion, setFormVersion] = useState(0);
+  const [savingOptions, setSavingOptions] = useState(false);
+  const toast = useToast();
   const [notice, setNotice] = useState<string | null>(null);
   const a = assessment.data;
   const busy =
@@ -343,16 +350,45 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
     }
   }
 
-  async function run() {
-    setError(null);
-    setNotice(null);
-    let body: ReturnType<typeof readToolOptions> = {};
+  async function saveOptions() {
+    if (!optionsRef.current) return;
+    let body: ReturnType<typeof readToolOptions>;
     try {
-      body = optionsRef.current ? readToolOptions(new FormData(optionsRef.current), ['nmap', 'zap']) : {};
+      body = readToolOptions(new FormData(optionsRef.current), ['nmap', 'zap']);
     } catch (e) {
       setError((e as Error).message);
       return;
     }
+    setSavingOptions(true);
+    setError(null);
+    try {
+      await api(`/targets/${targetId}/scan-options`, { method: 'PUT', body });
+      await saved.reload();
+      setDirty(false);
+      setFormVersion((v) => v + 1);
+      toast({ title: 'Scan options saved', body: 'The next run uses them.' });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSavingOptions(false);
+    }
+  }
+
+  function discardOptions() {
+    setDirty(false);
+    setError(null);
+    setFormVersion((v) => v + 1);
+  }
+
+  async function run() {
+    setError(null);
+    setNotice(null);
+    if (dirty) {
+      setError('Save or discard your scan option changes first.');
+      return;
+    }
+    // No options in the request: the API uses the target's saved ones.
+    const body = {};
     setStarting(true);
     try {
       const res = await api<{ runs: unknown[]; skipped: Array<{ tool: string; reason: string }> }>(`/targets/${targetId}/scans/all`, { method: 'POST', body });
@@ -391,7 +427,7 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
                 Abort
               </Button>
             )}
-            <Button size="lg" onClick={() => void run()} loading={starting} disabled={busy}>
+            <Button size="lg" onClick={() => void run()} loading={starting} disabled={busy || dirty} title={dirty ? 'Save or discard your scan option changes first' : undefined}>
               {!starting && <ShieldCheck className="h-[18px] w-[18px]" aria-hidden />}
               {busy ? 'Assessment running' : a?.batch_id ? 'Run again' : 'Run full assessment'}
             </Button>
@@ -403,9 +439,35 @@ export function AssessmentPanel({ targetId, baseUrl, scopeRules, canRun, onChang
         {canRun && (
           <details className="mt-5 border-t border-ink-200 pt-3">
             <summary className="cursor-pointer text-sm font-bold text-black">Scan options (Nmap and ZAP)</summary>
-            <form ref={optionsRef} onSubmit={(e) => e.preventDefault()} className="mt-3 grid max-w-3xl grid-cols-1 gap-3 sm:grid-cols-2" noValidate>
-              <ToolOptionFields tools={['nmap', 'zap']} idPrefix="assess" />
-            </form>
+            {busy && <p className="mt-2 text-sm text-ink-600">Scan options are locked while the assessment runs.</p>}
+            {saved.error && <Alert kind="error">{saved.error}</Alert>}
+            {saved.data && (
+              <form
+                key={`${formVersion}-${saved.data.updated_at ?? 'none'}`}
+                ref={optionsRef}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveOptions();
+                }}
+                onChange={() => setDirty(true)}
+                noValidate
+              >
+                <fieldset disabled={busy || savingOptions} className="mt-3 grid max-w-3xl grid-cols-1 gap-3 disabled:opacity-60 sm:grid-cols-2">
+                  <ToolOptionFields tools={['nmap', 'zap']} idPrefix="assess" initial={saved.data} />
+                </fieldset>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <Button type="submit" loading={savingOptions} disabled={!dirty || busy}>
+                    <Save className="h-4 w-4" aria-hidden />
+                    Save options
+                  </Button>
+                  <Button variant="secondary" onClick={discardOptions} disabled={!dirty || savingOptions}>
+                    Discard changes
+                  </Button>
+                  {dirty && <span className="text-sm font-semibold text-amber-700">Unsaved changes: save them before running.</span>}
+                  {!dirty && saved.data.updated_at && <span className="text-xs text-ink-500">Saved {formatDateTime(saved.data.updated_at)}</span>}
+                </div>
+              </form>
+            )}
           </details>
         )}
         {a?.batch_id && <LiveLog lines={log.lines} busy={busy} connected={log.connected} />}

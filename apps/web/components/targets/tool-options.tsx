@@ -1,6 +1,6 @@
 'use client';
 
-import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZapOptions, type NmapOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
+import { NMAP_ALLOWED_FLAGS, NMAP_SCRIPT_CATEGORIES, NMAP_TIMINGS, NmapOptions, ZAP_MAX_DEPTH, ZapOptions, type NmapOptionsInput, type ScanOptionsInput, type ZapOptionsInput } from '@tanaw/shared';
 import { Alert, Spinner } from '@/components/ui/feedback';
 import { Field, Input, Select } from '@/components/ui/form';
 import { useApi } from '@/hooks/useApi';
@@ -14,7 +14,7 @@ interface ScanAddon {
 }
 
 /** Installed ZAP add-ons that bring scan rules. Unticked ones have their rules switched off for this scan only. */
-function ZapAddonChoice() {
+function ZapAddonChoice({ excluded = [] }: { excluded?: string[] | undefined }) {
   const addons = useApi<ScanAddon[]>('/zap/addons');
   return (
     <fieldset className="sm:col-span-2">
@@ -33,7 +33,7 @@ function ZapAddonChoice() {
               {/* Every listed id is sent once, so unticked ones can be told apart from ones that weren't shown. */}
               <input type="hidden" name="zap_addon_listed" value={a.id} />
               <label className="flex items-start gap-2 text-sm text-ink-700" title={a.description}>
-                <input type="checkbox" name="zap_addon" value={a.id} defaultChecked className="mt-1" />
+                <input type="checkbox" name="zap_addon" value={a.id} defaultChecked={!excluded.includes(a.id)} className="mt-1" />
                 <span>
                   {a.name} <span className="text-xs text-ink-500">({a.rules} rule{a.rules === 1 ? '' : 's'}, {a.status})</span>
                 </span>
@@ -52,15 +52,20 @@ const TIMING_LABEL: Record<(typeof NMAP_TIMINGS)[number], string> = {
   T4: 'Aggressive (faster, noisier)',
 };
 
-/** Named inputs for the Nmap and/or ZAP options. Read them back with readToolOptions(new FormData(form)). */
-export function ToolOptionFields({ tools, idPrefix }: { tools: Array<'nmap' | 'zap'>; idPrefix: string }) {
+/**
+ * Named inputs for the Nmap and/or ZAP options, starting from `initial` (a target's saved options). Read them back
+ * with readToolOptions(new FormData(form)). Remount with a new key to reset them.
+ */
+export function ToolOptionFields({ tools, idPrefix, initial }: { tools: Array<'nmap' | 'zap'>; idPrefix: string; initial?: ScanOptionsInput | undefined }) {
+  const nmap = initial?.nmap;
+  const zap = initial?.zap;
   const id = (name: string) => `${idPrefix}-${name}`;
   return (
     <>
       {tools.includes('nmap') && (
         <>
           <Field label="Nmap timing" htmlFor={id('nmap-timing')}>
-            <Select id={id('nmap-timing')} name="nmap_timing" defaultValue="T3">
+            <Select id={id('nmap-timing')} name="nmap_timing" defaultValue={nmap?.timing ?? 'T3'}>
               {NMAP_TIMINGS.map((t) => (
                 <option key={t} value={t}>
                   {TIMING_LABEL[t]}
@@ -69,7 +74,7 @@ export function ToolOptionFields({ tools, idPrefix }: { tools: Array<'nmap' | 'z
             </Select>
           </Field>
           <label className="flex items-center gap-2 self-end pb-2 text-sm text-ink-700">
-            <input type="checkbox" name="nmap_version" defaultChecked />
+            <input type="checkbox" name="nmap_version" defaultChecked={nmap?.version_detection ?? true} />
             Detect service versions (-sV)
           </label>
           <Field
@@ -78,21 +83,21 @@ export function ToolOptionFields({ tools, idPrefix }: { tools: Array<'nmap' | 'z
             className="sm:col-span-2"
             hint={`Allowed: ${NMAP_ALLOWED_FLAGS.join(' ')}. --script takes categories only (${NMAP_SCRIPT_CATEGORIES.join(', ')}); intrusive, external, brute, dos and exploit scripts never run.`}
           >
-            <Input id={id('nmap-flags')} name="nmap_flags" placeholder="--open --version-intensity 5 --script safe" autoComplete="off" spellCheck={false} />
+            <Input id={id('nmap-flags')} name="nmap_flags" defaultValue={nmap?.flags ?? ''} placeholder="--open --version-intensity 5 --script safe" autoComplete="off" spellCheck={false} />
           </Field>
         </>
       )}
       {tools.includes('zap') && (
         <>
           <Field label="ZAP spider time (minutes)" htmlFor={id('zap-minutes')} hint="Leave empty for the server default. The server sets the maximum.">
-            <Input id={id('zap-minutes')} name="zap_minutes" type="number" inputMode="numeric" min={1} max={60} step={1} />
+            <Input id={id('zap-minutes')} name="zap_minutes" defaultValue={zap?.spider_minutes ?? ''} type="number" inputMode="numeric" min={1} max={60} step={1} />
           </Field>
           <Field label="ZAP crawl depth" htmlFor={id('zap-depth')} hint={`How many links deep the spider goes (1-${ZAP_MAX_DEPTH}, default 5).`}>
-            <Input id={id('zap-depth')} name="zap_depth" type="number" inputMode="numeric" min={1} max={ZAP_MAX_DEPTH} step={1} />
+            <Input id={id('zap-depth')} name="zap_depth" defaultValue={zap?.max_depth ?? ''} type="number" inputMode="numeric" min={1} max={ZAP_MAX_DEPTH} step={1} />
           </Field>
-          <ZapAddonChoice />
+          <ZapAddonChoice excluded={zap?.exclude_addons} />
           <label className="flex items-start gap-2 text-sm text-ink-700 sm:col-span-2">
-            <input type="checkbox" name="zap_active" className="mt-1" />
+            <input type="checkbox" name="zap_active" defaultChecked={zap?.active_scan ?? false} className="mt-1" />
             <span>
               Active scan (sends attacks). Only works when the server allows it, and only with written approval to attack the
               target.
