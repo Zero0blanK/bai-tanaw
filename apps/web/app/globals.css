@@ -104,9 +104,25 @@ body {
 
 @media print {
   @page {
-    margin: 16mm;
+    size: A4;
+    margin: 14mm 14mm 16mm 14mm;
   }
+  html,
   body {
-    @apply bg-white;
+    height: auto;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    @apply bg-white text-black;
+  }
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  tr,
+  figure,
+  blockquote {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

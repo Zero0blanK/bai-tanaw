@@ -122,6 +122,7 @@ export const insightsService = {
             has_file: Boolean(e.file_path),
             file_url: e.file_path ? `/api/evidence/${e.id}/file` : null,
             content: e.content ?? (e.scan_result ? JSON.stringify(e.scan_result.data) : null),
+            scan_result: e.scan_result ? { type: e.scan_result.type, data: e.scan_result.data } : null,
             created_at: e.created_at,
           })),
         };

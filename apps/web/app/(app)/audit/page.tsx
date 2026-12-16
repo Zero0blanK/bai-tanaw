@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { AuditDetails } from '@/components/audit/audit-details';
 import { useAuth } from '@/components/shared/auth-provider';
 import { PageHeader, Pagination } from '@/components/shared/page';
 import { Badge, type Tone } from '@/components/ui/badge';
@@ -90,7 +91,7 @@ export default function AuditPage() {
                     {l.ip && <div className="text-ink-400">{l.ip}</div>}
                   </Td>
                   <Td>
-                    {l.metadata && <code className="block max-w-xl whitespace-pre-wrap break-all text-[11px] text-ink-600">{JSON.stringify(l.metadata)}</code>}
+                    <AuditDetails log={l} />
                   </Td>
                 </tr>
               ))}

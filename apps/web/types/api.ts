@@ -213,7 +213,15 @@ export interface ReportFinding {
   cve_ids: string[];
   verified: { by: string; at: string; status: FindingStatus; notes: string } | null;
   history: Array<{ from: FindingStatus; to: FindingStatus; by: string; at: string; notes: string }>;
-  evidence: Array<{ id: string; type: EvidenceType; has_file: boolean; file_url: string | null; content: string | null; created_at: string }>;
+  evidence: Array<{
+    id: string;
+    type: EvidenceType;
+    has_file: boolean;
+    file_url: string | null;
+    content: string | null;
+    scan_result?: { type: ScanResultType; data: Record<string, unknown> } | null;
+    created_at: string;
+  }>;
 }
 
 export interface Report {
@@ -235,4 +243,5 @@ export interface AuditLog {
   ip: string | null;
   created_at: string;
   actor: UserRef | null;
+  target?: { id: string; name: string } | null;
 }

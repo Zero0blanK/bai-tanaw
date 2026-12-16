@@ -23,7 +23,10 @@ export const auditLogRepository = {
     const [items, total] = await prisma.$transaction([
       prisma.auditLog.findMany({
         where,
-        include: { actor: { select: { id: true, email: true, name: true } } },
+        include: {
+          actor: { select: { id: true, email: true, name: true } },
+          target: { select: { id: true, name: true } },
+        },
         orderBy: { created_at: 'desc' },
         skip: (filters.page - 1) * filters.limit,
         take: filters.limit,

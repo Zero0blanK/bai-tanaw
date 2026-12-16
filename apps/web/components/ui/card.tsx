@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -43,9 +44,9 @@ export function FigureStrip({ items, className }: { items: Array<{ label: string
         );
         const cls = cn('block px-4 py-2.5', i > 0 && 'border-l border-ink-200', i >= 2 && 'max-sm:border-t', i === 2 && 'max-sm:border-l-0');
         return item.href ? (
-          <a key={item.label} href={item.href} className={cn(cls, 'transition-colors hover:bg-ink-50')}>
+          <Link key={item.label} href={item.href} className={cn(cls, 'group transition-colors hover:bg-ink-50')}>
             {body}
-          </a>
+          </Link>
         ) : (
           <div key={item.label} className={cls}>
             {body}

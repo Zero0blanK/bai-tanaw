@@ -1,6 +1,6 @@
 'use client';
 
-import { FINDING_CATEGORIES, FINDING_SOURCES, type FindingStatus, FINDING_SORTS, type FindingSort } from '@tanaw/shared';
+import { FINDING_CATEGORIES, FINDING_SOURCES, type FindingStatus, FINDING_SORTS, type FindingSort, SEVERITIES } from '@tanaw/shared';
 import { ArrowRight, Paperclip, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -20,10 +20,10 @@ import { useToast } from '@/components/ui/toast';
 import { useApi } from '@/hooks/useApi';
 import { useReloadOn } from '@/hooks/useReloadOn';
 import { PENDING_CHANGED_EVENT } from '@/lib/api';
-import { cn, formatDate, formatDateTime } from '@/lib/utils';
+import { cn, formatDate, formatDateTime, humanize } from '@/lib/utils';
 import type { Finding, FindingDetail, Target } from '@/types/api';
 
-const FILTERS = ['target_id', 'status', 'category', 'source', 'q'] as const;
+const FILTERS = ['target_id', 'status', 'category', 'source', 'severity', 'q'] as const;
 
 /** Status is the main way to slice findings, so it gets tabs; the rest are secondary filters. */
 const STATUS_TABS: Array<{ value: FindingStatus | ''; label: string }> = [
@@ -302,9 +302,10 @@ function FindingsView() {
 
       <Tabs label="Finding status" value={filters.status} onChange={(v) => setParam('status', v)} tabs={STATUS_TABS.map((t) => ({ value: t.value, label: t.label, attention: t.value === 'PENDING' }))} />
 
-      <div className="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
         <SearchInput label="Search findings" placeholder="Search title, asset or description" value={search} onChange={(e) => setSearch(e.target.value)} />
         {filterSelect('target_id', 'Target', (targets.data ?? []).map((t) => [t.id, t.name]))}
+        {filterSelect('severity', 'Severity', SEVERITIES.map((s) => [s, humanize(s)]))}
         {filterSelect('category', 'Category', FINDING_CATEGORIES.map((c) => [c, CATEGORY_LABEL[c]]))}
         {filterSelect('source', 'Source', FINDING_SOURCES.map((s) => [s, SOURCE_LABEL[s]]))}
         <div className="min-w-0">

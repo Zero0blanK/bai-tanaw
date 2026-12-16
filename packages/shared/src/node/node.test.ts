@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ScanResultInputSchema } from '../schemas/scanResults.js';
-import { LocalStorage, parseNmapXml, parseZapJson, redact } from './index.js';
+import { LocalStorage, parseNmapXml, parseZapJson, redact, truncate } from './index.js';
 
 const samples = new URL('../../../../samples/reports/', import.meta.url);
 const sample = (name: string) => readFile(new URL(name, samples), 'utf8');
@@ -67,6 +67,20 @@ describe('parseZapJson', () => {
       }),
     );
     expect(report.hosts).toContainEqual({ host: 'evil.example', port: 443 });
+  });
+
+  it('preserves full ZAP alert descriptions over 500 characters without mid-word cuts', () => {
+    const longDesc =
+      'Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks, including Cross Site Scripting (XSS) and data injection attacks. These attacks are used for everything from data theft to site defacement or distribution of malware. CSP provides a set of standard HTTP headers that allow website owners to declare approved sources of content that browsers should be allowed to load on that page — covered types are JavaScript, CSS, HTML frames, fonts, images and embeddable objects such as Java applets, ActiveX, audio and video files.';
+    const report = parseZapJson(
+      JSON.stringify({
+        site: [{ '@host': 'localhost', '@port': '8787', alerts: [{ alert: 'CSP Header Not Set', riskcode: '2', desc: `<p>${longDesc}</p>`, instances: [{ uri: 'http://localhost:8787/' }] }] }],
+      }),
+    );
+    const alert = report.results[0];
+    expect(alert?.type).toBe('ALERT');
+    if (alert?.type === 'ALERT') expect(alert.data.description).toBe(longDesc);
+    expect(truncate('covered types are JavaScript, CSS, HTML frames, fonts, images', 50)).toBe('covered types are JavaScript, CSS, HTML frames…');
   });
 
   it('rejects invalid JSON and other JSON', () => {

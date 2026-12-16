@@ -31,7 +31,7 @@ export default function FindingDetailPage() {
   if (finding.loading && !finding.data) return <Spinner />;
   if (finding.error || !finding.data) return <Alert kind="error">{finding.error ?? 'Finding not found'}</Alert>;
   const f = finding.data;
-  const reload = () => void finding.reload();
+  const reload = () => finding.reload();
 
   async function startRetest() {
     setRetestError(null);

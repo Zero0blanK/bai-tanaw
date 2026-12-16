@@ -1,5 +1,6 @@
 'use client';
 
+import { SCAN_STATUSES, type ScanStatus } from '@tanaw/shared';
 import { FileText, Globe } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -12,6 +13,7 @@ import { ReportImport, ScanLauncher } from '@/components/targets/scan-launcher';
 import { ScopeRules } from '@/components/targets/scope-rules';
 import { Card, CardBody, CardHeader, FigureStrip } from '@/components/ui/card';
 import { Alert, Empty, Spinner } from '@/components/ui/feedback';
+import { Label, Select } from '@/components/ui/form';
 import { Table, Td, Th } from '@/components/ui/table';
 import { Tabs } from '@/components/ui/tabs';
 import { useApi } from '@/hooks/useApi';
@@ -50,12 +52,22 @@ function TargetDetail() {
   // The open tab lives in the URL (?tab=), so reloads and shared links land on it. Unknown or forbidden → Assessment.
   const requested = params.get('tab');
   const tab: TabKey = TABS.includes(requested as TabKey) && (requested !== 'tools' || canEdit) ? (requested as TabKey) : 'assessment';
+  const rawScanStatus = params.get('status');
+  const scanStatus: ScanStatus | '' = (SCAN_STATUSES as readonly string[]).includes(rawScanStatus ?? '') ? (rawScanStatus as ScanStatus) : '';
   const setTab = (next: string) => {
     const q = new URLSearchParams(params.toString());
     if (next === 'assessment') q.delete('tab');
     else q.set('tab', next);
+    if (next !== 'scans') q.delete('status');
     const qs = q.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+  const setScanStatus = (next: string) => {
+    const q = new URLSearchParams(params.toString());
+    q.set('tab', 'scans');
+    if (!next) q.delete('status');
+    else q.set('status', next);
+    router.replace(`${pathname}?${q.toString()}`, { scroll: false });
   };
   const target = useApi<Target>(`/targets/${id}`);
   const scans = useApi<Scan[]>(`/targets/${id}/scans`);
@@ -113,7 +125,7 @@ function TargetDetail() {
               { label: 'Confirmed', value: counts.CONFIRMED ?? 0, tone: counts.CONFIRMED ? 'signal' : 'muted', href: `/findings?target_id=${t.id}&status=CONFIRMED` },
               { label: 'Fixed', value: counts.FIXED ?? 0, tone: counts.FIXED ? 'done' : 'muted', href: `/findings?target_id=${t.id}&status=FIXED` },
               { label: 'Dismissed', value: (counts.REJECTED ?? 0) + (counts.FALSE_POSITIVE ?? 0), tone: 'muted', note: 'Rejected or false positive' },
-              { label: 'Scans', value: scans.data?.length ?? 0 },
+              { label: 'Scans', value: scans.data?.length ?? 0, href: `/targets/${t.id}?tab=scans` },
             ]}
           />
         </div>
@@ -146,7 +158,25 @@ function TargetDetail() {
       {tab === 'scans' && (
         <div role="tabpanel" aria-label="Scan history">
           <Card>
-            <CardHeader title="Scan history" description="Every tool run and imported report for this target, newest first." />
+            <CardHeader
+              title="Scan history"
+              description="Every tool run and imported report for this target, newest first."
+              actions={
+                <div className="w-44">
+                  <Label htmlFor="scan-status-filter" className="sr-only">
+                    Scan status
+                  </Label>
+                  <Select id="scan-status-filter" value={scanStatus} onChange={(e) => setScanStatus(e.target.value)}>
+                    <option value="">All statuses</option>
+                    {SCAN_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {humanize(st)}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              }
+            />
             {scans.loading && !scans.data && <Spinner />}
             {scans.error && (
               <CardBody>
@@ -154,44 +184,50 @@ function TargetDetail() {
               </CardBody>
             )}
             {scans.data?.length === 0 && <Empty title="No scans yet">Run the full assessment from the Assessment tab to start.</Empty>}
-            {scans.data && scans.data.length > 0 && (
-              <Table>
-                <thead>
-                  <tr>
-                    <Th>Tool</Th>
-                    <Th>Subject</Th>
-                    <Th>Status</Th>
-                    <Th className="text-right">Results</Th>
-                    <Th className="text-right">Findings</Th>
-                    <Th>Started</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {scans.data.map((s) => (
-                    <tr key={s.id} className="transition-colors hover:bg-ink-50/70">
-                      <Td>
-                        <Link href={`/scans/${s.id}`} className="font-bold text-black underline-offset-4 hover:underline">
-                          {humanize(s.tool)}
-                        </Link>
-                        {s.source === 'IMPORT' && <span className="ml-1.5 text-xs text-ink-500">imported</span>}
-                      </Td>
-                      <Td className="max-w-xs truncate text-xs text-ink-500" title={scanSubject(s)}>
-                        {scanSubject(s)}
-                      </Td>
-                      <Td>
-                        <RunStatusBadge status={s.status} />
-                      </Td>
-                      <Td className="text-right tabular-nums">{s._count?.results ?? 0}</Td>
-                      <Td className="text-right tabular-nums">{s._count?.findings ?? 0}</Td>
-                      <Td className="whitespace-nowrap text-ink-500">
-                        {formatDateTime(s.created_at)}
-                        {s.starter?.name && <span className="block text-xs">{s.starter.name}</span>}
-                      </Td>
+            {scans.data && scans.data.length > 0 && (() => {
+              const visibleScans = scanStatus ? scans.data.filter((s) => s.status === scanStatus) : scans.data;
+              if (visibleScans.length === 0) {
+                return <Empty title={`No ${humanize(scanStatus).toLowerCase()} scans`}>Try choosing All statuses above.</Empty>;
+              }
+              return (
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Tool</Th>
+                      <Th>Subject</Th>
+                      <Th>Status</Th>
+                      <Th className="text-right">Results</Th>
+                      <Th className="text-right">Findings</Th>
+                      <Th>Started</Th>
                     </tr>
-                  ))}
-                </tbody>
-              </Table>
-            )}
+                  </thead>
+                  <tbody>
+                    {visibleScans.map((s) => (
+                      <tr key={s.id} className="transition-colors hover:bg-ink-50/70">
+                        <Td>
+                          <Link href={`/scans/${s.id}`} className="font-bold text-black underline-offset-4 hover:underline">
+                            {humanize(s.tool)}
+                          </Link>
+                          {s.source === 'IMPORT' && <span className="ml-1.5 text-xs text-ink-500">imported</span>}
+                        </Td>
+                        <Td className="max-w-xs truncate text-xs text-ink-500" title={scanSubject(s)}>
+                          {scanSubject(s)}
+                        </Td>
+                        <Td>
+                          <RunStatusBadge status={s.status} />
+                        </Td>
+                        <Td className="text-right tabular-nums">{s._count?.results ?? 0}</Td>
+                        <Td className="text-right tabular-nums">{s._count?.findings ?? 0}</Td>
+                        <Td className="whitespace-nowrap text-ink-500">
+                          {formatDateTime(s.created_at)}
+                          {s.starter?.name && <span className="block text-xs">{s.starter.name}</span>}
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              );
+            })()}
           </Card>
         </div>
       )}

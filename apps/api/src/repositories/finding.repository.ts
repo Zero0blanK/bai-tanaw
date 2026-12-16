@@ -1,4 +1,4 @@
-import type { EvidenceType, FindingCategory, FindingSource, FindingStatus, Prisma } from '@prisma/client';
+import type { EvidenceType, FindingCategory, FindingSource, FindingStatus, Prisma, Severity } from '@prisma/client';
 import { prisma, type Tx } from '../config/prisma.js';
 import { DEDUP_STATUSES, deriveToolFindings, SEVERITIES, type FindingSort, type RuleResult } from '@tanaw/shared';
 import { redact } from '@tanaw/shared/node';
@@ -10,6 +10,7 @@ export interface FindingFilters {
   status?: FindingStatus | undefined;
   category?: FindingCategory | undefined;
   source?: FindingSource | undefined;
+  severity?: Severity | undefined;
   q?: string | undefined;
   sort?: FindingSort | undefined;
   page: number;
@@ -54,20 +55,31 @@ export function rankFindings<T extends Rankable>(rows: T[], sort: 'severity' | '
 
 export const findingRepository = {
   async list(filters: FindingFilters) {
+    const and: Prisma.FindingWhereInput[] = [];
+    if (filters.severity) {
+      if (filters.status === 'CONFIRMED' || filters.status === 'FIXED') {
+        and.push({ final_severity: filters.severity });
+      } else if (filters.status === 'PENDING') {
+        and.push({ ai_severity: filters.severity });
+      } else {
+        and.push({ OR: [{ final_severity: filters.severity }, { final_severity: null, ai_severity: filters.severity }] });
+      }
+    }
+    if (filters.q) {
+      and.push({
+        OR: [
+          { title: { contains: filters.q, mode: 'insensitive' as const } },
+          { affected_asset: { contains: filters.q, mode: 'insensitive' as const } },
+          { description: { contains: filters.q, mode: 'insensitive' as const } },
+        ],
+      });
+    }
     const where: Prisma.FindingWhereInput = {
       ...(filters.target_id ? { target_id: filters.target_id } : {}),
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.category ? { category: filters.category } : {}),
       ...(filters.source ? { source: filters.source } : {}),
-      ...(filters.q
-        ? {
-            OR: [
-              { title: { contains: filters.q, mode: 'insensitive' as const } },
-              { affected_asset: { contains: filters.q, mode: 'insensitive' as const } },
-              { description: { contains: filters.q, mode: 'insensitive' as const } },
-            ],
-          }
-        : {}),
+      ...(and.length > 0 ? { AND: and } : {}),
     };
     const include = { target: { select: { id: true, name: true } }, _count: { select: { evidence: true } } } as const;
     const sort = filters.sort ?? 'newest';

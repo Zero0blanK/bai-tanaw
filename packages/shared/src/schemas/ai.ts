@@ -78,6 +78,17 @@ export const RemediationSchema = z.object({
 });
 export type RemediationResult = z.infer<typeof RemediationSchema>;
 
+/** Renders a structured remediation draft into the plain/markdown text stored on a finding. */
+export function renderRemediationDraft(draft: Pick<RemediationResult, 'summary' | 'steps' | 'code_example' | 'references'>): string {
+  return [
+    draft.summary,
+    '',
+    ...draft.steps.map((step, i) => `${i + 1}. ${step}`),
+    ...(draft.code_example ? ['', '```', draft.code_example, '```'] : []),
+    ...(draft.references.length > 0 ? ['', 'References:', ...draft.references.map((r) => `- ${r}`)] : []),
+  ].join('\n');
+}
+
 export const RemediationJsonSchema = {
   type: 'object',
   additionalProperties: false,

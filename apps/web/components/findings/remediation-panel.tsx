@@ -1,13 +1,16 @@
 'use client';
 
-import { Sparkles } from 'lucide-react';
+import { renderRemediationDraft } from '@tanaw/shared';
+import { CheckCircle2, Sparkles } from 'lucide-react';
 import { useState } from 'react';
+import { RemediationText } from '@/components/findings/remediation-text';
 import { JobBanner } from '@/components/shared/job-banner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Alert } from '@/components/ui/feedback';
 import { Textarea } from '@/components/ui/form';
+import { useToast } from '@/components/ui/toast';
 import { useApi } from '@/hooks/useApi';
 import { api, errorMessage } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
@@ -54,13 +57,43 @@ function Draft({ analysis, onAccept, accepting }: { analysis: AiAnalysis; onAcce
   );
 }
 
-export function RemediationPanel({ finding, canEdit, onSaved }: { finding: FindingDetail; canEdit: boolean; onSaved: () => void }) {
+function draftMatchesRemediation(analysis: AiAnalysis, remediation: string): boolean {
+  const d = analysis.output as Partial<RemediationDraft>;
+  if (typeof d.summary !== 'string' || !Array.isArray(d.steps)) return false;
+  const rendered = renderRemediationDraft({
+    summary: d.summary,
+    steps: d.steps,
+    code_example: typeof d.code_example === 'string' ? d.code_example : '',
+    references: Array.isArray(d.references) ? d.references : [],
+  });
+  return rendered.trim() === remediation.trim();
+}
+
+export function RemediationPanel({ finding, canEdit, onSaved }: { finding: FindingDetail; canEdit: boolean; onSaved: () => void | Promise<void> }) {
   const drafts = useApi<AiAnalysis[]>(`/findings/${finding.id}/ai`);
+  const toast = useToast();
   const [text, setText] = useState(finding.remediation ?? '');
+  const [localRemediation, setLocalRemediation] = useState<string | null>(null);
+  const [acceptedIds, setAcceptedIds] = useState<Set<string>>(() => new Set());
+  const [acceptedAtLocal, setAcceptedAtLocal] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const activeRemediation = localRemediation ?? finding.remediation;
+  const updatedAtMs = new Date(finding.updated_at).getTime();
+  const acceptedCutoff = Math.max(Number.isFinite(updatedAtMs) ? updatedAtMs : 0, acceptedAtLocal ?? 0);
+
+  // Only show drafts that have not yet been accepted or superseded by an accepted remediation.
+  const pendingDrafts = (drafts.data ?? []).filter((a) => {
+    if (acceptedIds.has(a.id)) return false;
+    if (!activeRemediation) return true;
+    if (draftMatchesRemediation(a, activeRemediation)) return false;
+    const createdAtMs = new Date(a.created_at).getTime();
+    if (Number.isFinite(createdAtMs) && createdAtMs <= acceptedCutoff) return false;
+    return true;
+  });
 
   async function save(body: { remediation: string } | { analysis_id: string }) {
     setBusy('analysis_id' in body ? body.analysis_id : 'manual');
@@ -68,8 +101,18 @@ export function RemediationPanel({ finding, canEdit, onSaved }: { finding: Findi
     try {
       const { data } = await api<{ remediation: string }>(`/findings/${finding.id}/remediation`, { method: 'PATCH', body });
       setText(data.remediation);
+      setLocalRemediation(data.remediation);
+      setAcceptedAtLocal(Date.now());
+      if ('analysis_id' in body) {
+        setAcceptedIds((prev) => {
+          const next = new Set(prev);
+          next.add(body.analysis_id);
+          return next;
+        });
+      }
       setEditing(false);
-      onSaved();
+      toast({ title: 'analysis_id' in body ? 'Remediation accepted' : 'Remediation saved' });
+      await onSaved();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -103,8 +146,15 @@ export function RemediationPanel({ finding, canEdit, onSaved }: { finding: Findi
                 Suggest fix
               </Button>
               {!editing && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-                  {finding.remediation ? 'Edit' : 'Write'}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setText(activeRemediation ?? '');
+                    setEditing(true);
+                  }}
+                >
+                  {activeRemediation ? 'Edit' : 'Write'}
                 </Button>
               )}
             </>
@@ -126,8 +176,14 @@ export function RemediationPanel({ finding, canEdit, onSaved }: { finding: Findi
               </Button>
             </div>
           </div>
-        ) : finding.remediation ? (
-          <pre className="whitespace-pre-wrap font-sans text-sm text-ink-800">{finding.remediation}</pre>
+        ) : activeRemediation ? (
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-success-600)]">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+              Accepted remediation (included in report)
+            </div>
+            <RemediationText text={activeRemediation} />
+          </div>
         ) : finding.suggested_remediation ? (
           <div className="space-y-3 border-l-[3px] border-black bg-ink-50 p-4">
             <p className="text-xs font-bold text-black">Suggested fix ({finding.source === 'AI' ? 'from the AI' : finding.source === 'TOOL' ? 'from the tool rule' : 'suggested'}), not accepted yet</p>
@@ -153,7 +209,7 @@ export function RemediationPanel({ finding, canEdit, onSaved }: { finding: Findi
         ) : (
           <p className="text-sm text-ink-500">No remediation yet. Use Suggest fix for an AI draft, or write one.</p>
         )}
-        {drafts.data?.map((a) => (
+        {pendingDrafts.map((a) => (
           <Draft key={a.id} analysis={a} accepting={busy === a.id} {...(canEdit ? { onAccept: () => void save({ analysis_id: a.id }) } : {})} />
         ))}
       </CardBody>

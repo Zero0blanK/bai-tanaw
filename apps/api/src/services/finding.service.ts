@@ -3,6 +3,7 @@ import type { FindingStatus } from '@prisma/client';
 import {
   cvss31BaseScore,
   RemediationSchema,
+  renderRemediationDraft,
   type AddEvidenceInput,
   type CreateFindingInput,
   type ListFindingsInput,
@@ -57,14 +58,7 @@ export function detectEvidenceFile(buffer: Buffer): { ext: 'png' | 'jpg' | 'webp
 }
 
 function renderDraft(output: unknown): string {
-  const draft = RemediationSchema.parse(output);
-  return [
-    draft.summary,
-    '',
-    ...draft.steps.map((step, i) => `${i + 1}. ${step}`),
-    ...(draft.code_example ? ['', '```', draft.code_example, '```'] : []),
-    ...(draft.references.length > 0 ? ['', 'References:', ...draft.references.map((r) => `- ${r}`)] : []),
-  ].join('\n');
+  return renderRemediationDraft(RemediationSchema.parse(output));
 }
 
 export const findingService = {

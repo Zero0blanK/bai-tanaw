@@ -42,6 +42,14 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' ? (v as Obj) : {});
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
+function trimToWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const slice = text.slice(0, max);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(max * 0.6) ? slice.slice(0, lastSpace).replace(/[,;:\-–—]+$/, '') : slice;
+  return `${cut.trimEnd()}…`;
+}
+
 const CVE_RE = /\bCVE-(\d{4})-(\d{4,7})\b/gi;
 
 /** CVE IDs mentioned anywhere in the given values (deep), upper-cased, de-duplicated, at most 20. */
@@ -384,7 +392,7 @@ export function deriveToolFindings(input: { tool: ScanTool | string; targetBaseU
             title: name,
             category: zapCategory(name),
             affected_asset: asset,
-            description: `${(str(d.description) ?? name).slice(0, 1500)}${Number(d.count) > 1 ? `\n\nSeen on ${Number(d.count)} URLs.` : ''}`,
+            description: `${trimToWord(str(d.description) ?? name, 3800)}${Number(d.count) > 1 ? `\n\nSeen on ${Number(d.count)} URLs.` : ''}`,
             owasp_top10: cves.length > 0 ? 'A06:2021' : 'A05:2021',
             wstg_id: null,
             cvss_vector: vector,

@@ -288,6 +288,8 @@ export const ListFindingsQuery = paginationQuery.extend({
   status: z.enum(FINDING_STATUSES).optional(),
   category: z.enum(FINDING_CATEGORIES).optional(),
   source: z.enum(FINDING_SOURCES).optional(),
+  /** Filter by final severity (confirmed/fixed), suggested severity (pending), or effective severity when status is omitted. */
+  severity: z.enum(SEVERITIES).optional(),
   /** Text search over title, affected asset and description (case-insensitive). */
   q: z.string().trim().min(1).max(100).optional(),
 });
